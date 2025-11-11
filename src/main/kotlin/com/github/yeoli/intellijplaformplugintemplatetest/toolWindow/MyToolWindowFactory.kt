@@ -141,45 +141,43 @@ class MyToolWindowFactory : ToolWindowFactory {
         }
 
         private fun createTimelineTab(): JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            border = JBUI.Borders.empty(0)
-            timelinePanel.border = JBUI.Borders.empty(0)
-            val timelineScrollPane = JBScrollPane(timelinePanel).apply {
-                border = JBUI.Borders.empty(0)
-            }
-            val composerPanel = createComposerPanel().apply {
-                border = JBUI.Borders.empty(0)
+            border = JBUI.Borders.empty()
+            val timelineScroll = JBScrollPane(timelinePanel).apply {
+                border = JBUI.Borders.empty()
             }
             val split = JSplitPane(
                 JSplitPane.VERTICAL_SPLIT,
-                timelineScrollPane,
-                composerPanel
+                timelineScroll,
+                createComposerPanel()
             ).apply {
                 border = JBUI.Borders.empty()
-                resizeWeight = 0.85
-                dividerSize = 4
+                resizeWeight = 0.82
+                dividerSize = 6
                 isOneTouchExpandable = false
                 ui = object : BasicSplitPaneUI() {
                     override fun paint(g: java.awt.Graphics?, c: JComponent?) {
-                        // keep divider transparent
+                        // keep divider subtle
                     }
                 }
                 isOpaque = false
             }
-            SwingUtilities.invokeLater { split.dividerLocation = (split.height * 0.75).toInt() }
+            SwingUtilities.invokeLater {
+                split.dividerLocation = (split.height * 0.78).toInt()
+            }
             add(split, BorderLayout.CENTER)
         }
 
         private fun createComposerPanel(): JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            background = JBColor(Color(234, 236, 240), Color(28, 30, 34))
-            border = JBUI.Borders.empty(0)
-            minimumSize = Dimension(0, 120)
-            add(JBScrollPane(descriptionArea).apply {
-                border = JBUI.Borders.empty(0)
-                viewport.background = background
+            background = JBColor(Color(242, 244, 247), Color(29, 31, 36))
+            border = JBUI.Borders.empty()
+            add(descriptionArea.apply {
+                border = JBUI.Borders.empty(12)
+                background = JBColor(Color(250, 251, 253), Color(36, 39, 44))
+                foreground = JBColor(Color(33, 33, 33), Color(230, 230, 230))
             }, BorderLayout.CENTER)
             val controls = JBPanel<JBPanel<*>>(BorderLayout()).apply {
                 background = background
-                border = JBUI.Borders.emptyTop(6)
+                border = JBUI.Borders.empty(0, 12, 12, 12)
                 add(newRetrospectStatus, BorderLayout.WEST)
                 add(saveRetrospectButton, BorderLayout.EAST)
             }
