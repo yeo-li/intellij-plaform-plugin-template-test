@@ -23,15 +23,4 @@ For more information visit the
         <postStartupActivity implementation="com.github.yeoli.intellijplaformplugintemplatetest.startup.MyProjectActivity" />
 
     </extensions>
-
-    <actions>
-        <action id="YeoliRetrospect.AddComment"
-                class="com.github.yeoli.intellijplaformplugintemplatetest.actions.OpenRetrospectCommentAction"
-                text="Add Retrospect Comment"
-                description="Record a retrospective comment for the selected code">
-            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-            <keyboard-shortcut first-keystroke="meta shift R" keymap="Mac OS X"/>
-            <keyboard-shortcut first-keystroke="control shift R" keymap="$default"/>
-        </action>
-    </actions>
 </idea-plugin>
