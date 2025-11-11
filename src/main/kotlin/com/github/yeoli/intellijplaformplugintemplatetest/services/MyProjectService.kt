@@ -14,4 +14,6 @@ class MyProjectService(project: Project) {
     }
 
     fun getRandomNumber() = (1..100).random()
+
+    fun getTest() = getRandomNumber().toString() + "내이름은 박성열";
 }

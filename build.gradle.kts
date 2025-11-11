@@ -48,6 +48,9 @@ dependencies {
         bundledModules(providers.gradleProperty("platformBundledModules").map { it.split(',') })
 
         testFramework(TestFrameworkType.Platform)
+
+        bundledPlugins("Git4Idea")
+        testFramework(TestFrameworkType.Platform)
     }
 }
 
@@ -86,6 +89,7 @@ intellijPlatform {
         ideaVersion {
             sinceBuild = providers.gradleProperty("pluginSinceBuild")
         }
+
     }
 
     signing {
