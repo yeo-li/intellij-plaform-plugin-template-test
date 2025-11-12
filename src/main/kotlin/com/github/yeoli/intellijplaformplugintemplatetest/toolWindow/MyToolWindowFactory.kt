@@ -18,16 +18,14 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.testFramework.LightVirtualFile
-import com.intellij.ui.JBColor
 import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
-import com.intellij.ui.components.JBTextField
 import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.CardLayout
@@ -36,18 +34,14 @@ import java.awt.FlowLayout
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.Toolkit
-import javax.swing.SwingUtilities
-import javax.swing.JSplitPane
-import javax.swing.plaf.basic.BasicSplitPaneUI
+import com.intellij.ui.JBSplitter
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import javax.swing.AbstractAction
-import javax.swing.Box
+import javax.swing.BoxLayout
 import javax.swing.JButton
 import javax.swing.JComponent
-import javax.swing.BoxLayout
 
 class MyToolWindowFactory : ToolWindowFactory {
 
@@ -68,28 +62,35 @@ class MyToolWindowFactory : ToolWindowFactory {
         parentDisposable: com.intellij.openapi.Disposable
     ) {
         private val storage = RetrospectStorageService.getInstance(project)
+        private val editorBg = JBColor(Color(247, 248, 250), Color(0x1E, 0x1F, 0x22)) // Light/Dark versions (#1E1F22 for dark)
+        private val editorFg = JBColor(Color(32, 32, 32), Color(230, 230, 230))
+        // Timeline panel (list area)
         private val timelinePanel = JBPanel<JBPanel<*>>().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             border = JBUI.Borders.empty()
             isOpaque = false
+            background = JBColor.PanelBackground
         }
-        private val descriptionArea = JBTextArea(4, 40).apply {
+        // Commit message area (bottom section)
+        private val descriptionArea = JBTextArea(6, 40).apply {
             lineWrap = true
             wrapStyleWord = true
-            border = JBUI.Borders.empty(12)
-            background = JBColor(Color(242, 244, 249), Color(21, 23, 27))
-            foreground = JBColor(Color(32, 32, 32), Color(240, 240, 240))
+            border = JBUI.Borders.empty(8, 12, 8, 12)
+            background = editorBg
+            foreground = editorFg
+            caretColor = editorFg
+            font = font.deriveFont(14f)
         }
-        private val newRetrospectStatus = JBLabel("Write a note or select code to capture.")
+        private val newRetrospectStatus = JBLabel("Write a note or select code to capture.").apply {
+            foreground = JBColor.gray
+        }
         private val saveRetrospectButton = JButton("Save Retrospect").apply {
             isEnabled = false
+            background = editorBg
+            foreground = editorFg
             addActionListener { saveNewRetrospect() }
         }
-        private val header = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            border = JBUI.Borders.emptyBottom(8)
-            add(JBLabel("Retrospective Timeline"), BorderLayout.WEST)
-            add(JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply { isOpaque = false }, BorderLayout.EAST)
-        }
+        // Shared notes state (still used, but not shown in UI)
         private val sharedNotesArea = JBTextArea().apply {
             lineWrap = true
             wrapStyleWord = true
@@ -101,13 +102,52 @@ class MyToolWindowFactory : ToolWindowFactory {
             isEnabled = false
         }
         private var suppressSharedNotesEvent = false
+
+        // The new unified panel as per Commit Tool Window layout, now with descriptionArea resizable by JBSplitter (commit style)
         val component: JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            val tabs = com.intellij.ui.components.JBTabbedPane().apply {
-                addTab("Timeline", createTimelineTab())
-                addTab("Shared Notes", createSharedNotesTab())
+            background = editorBg
+            // Top area: timeline scroll (Commit list style)
+            val timelineScroll = JBScrollPane(timelinePanel).apply {
+                border = JBUI.Borders.empty()
+                background = JBColor.PanelBackground
+                viewport.background = JBColor.PanelBackground
             }
-            add(header, BorderLayout.NORTH)
-            add(tabs, BorderLayout.CENTER)
+            // Bottom area: commit message editor + controls
+            val bottomPanel = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+                // Unified background: match descriptionArea color
+                background = editorBg
+                foreground = editorFg
+                border = JBUI.Borders.merge(
+                    JBUI.Borders.customLine(JBColor.border(), 1, 0, 0, 0), // top border line
+                    JBUI.Borders.empty(0, 0, 0, 0),
+                    true
+                )
+                // Commit message text area (with padding)
+                add(descriptionArea, BorderLayout.CENTER)
+                // Controls row (status label left, button right)
+                val controls = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+                    background = editorBg
+                    foreground = editorFg
+                    border = JBUI.Borders.empty(0, 12, 8, 12)
+                    add(newRetrospectStatus, BorderLayout.WEST)
+                    val buttonPanel = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
+                        background = editorBg
+                        foreground = editorFg
+                        add(saveRetrospectButton)
+                    }
+                    add(buttonPanel, BorderLayout.EAST)
+                }
+                add(controls, BorderLayout.SOUTH)
+            }
+            // Layout: commit-style JBSplitter between timelineScroll (top) and bottomPanel (bottom)
+            val splitter = JBSplitter(true, 0.8f).apply {
+                dividerWidth = 5
+                isOpaque = false
+                firstComponent = timelineScroll
+                secondComponent = bottomPanel
+                setHonorComponentsMinimumSize(true)
+            }
+            add(splitter, BorderLayout.CENTER)
         }
 
         private var cachedRecords: List<RetrospectRecord> = emptyList()
@@ -140,60 +180,7 @@ class MyToolWindowFactory : ToolWindowFactory {
             })
         }
 
-        private fun createTimelineTab(): JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            border = JBUI.Borders.empty()
-            val timelineScroll = JBScrollPane(timelinePanel).apply {
-                border = JBUI.Borders.empty()
-            }
-            val split = JSplitPane(
-                JSplitPane.VERTICAL_SPLIT,
-                timelineScroll,
-                createComposerPanel()
-            ).apply {
-                border = JBUI.Borders.empty()
-                resizeWeight = 0.82
-                dividerSize = 6
-                isOneTouchExpandable = false
-                ui = object : BasicSplitPaneUI() {
-                    override fun paint(g: java.awt.Graphics?, c: JComponent?) {
-                        // keep divider subtle
-                    }
-                }
-                isOpaque = false
-            }
-            SwingUtilities.invokeLater {
-                split.dividerLocation = (split.height * 0.78).toInt()
-            }
-            add(split, BorderLayout.CENTER)
-        }
-
-        private fun createComposerPanel(): JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            background = JBColor(Color(242, 244, 247), Color(29, 31, 36))
-            border = JBUI.Borders.empty()
-            add(descriptionArea.apply {
-                border = JBUI.Borders.empty(12)
-                background = JBColor(Color(250, 251, 253), Color(36, 39, 44))
-                foreground = JBColor(Color(33, 33, 33), Color(230, 230, 230))
-            }, BorderLayout.CENTER)
-            val controls = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-                background = background
-                border = JBUI.Borders.empty(0, 12, 12, 12)
-                add(newRetrospectStatus, BorderLayout.WEST)
-                add(saveRetrospectButton, BorderLayout.EAST)
-            }
-            add(controls, BorderLayout.SOUTH)
-        }
-
-        private fun createSharedNotesTab(): JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            border = JBUI.Borders.empty(8)
-            add(JBScrollPane(sharedNotesArea).apply { border = JBUI.Borders.empty() }, BorderLayout.CENTER)
-            val bottom = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-                border = JBUI.Borders.emptyTop(8)
-                add(sharedNotesStatus, BorderLayout.WEST)
-                add(sharedNotesSaveButton, BorderLayout.EAST)
-            }
-            add(bottom, BorderLayout.SOUTH)
-        }
+        // (Removed createTimelineTab/createComposerPanel/createSharedNotesTab - replaced by new layout)
 
         private fun refreshList() {
             cachedRecords = storage.getRecords()
@@ -357,7 +344,6 @@ class MyToolWindowFactory : ToolWindowFactory {
 
             return container
         }
-
 
         private fun createDraft(editor: Editor): RecordDraft? {
             val virtualFile = FileDocumentManager.getInstance().getFile(editor.document)
@@ -575,3 +561,5 @@ class MyToolWindowFactory : ToolWindowFactory {
         }
     }
 }
+
+        // (JSplitPane now provides vertical resizing of the description area; no manual makeResizable needed)
