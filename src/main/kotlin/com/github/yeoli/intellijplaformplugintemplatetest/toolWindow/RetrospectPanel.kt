@@ -34,8 +34,10 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import javax.swing.BoxLayout
+import javax.swing.ButtonGroup
 import javax.swing.JButton
 import javax.swing.JComponent
+import javax.swing.JToggleButton
 
 internal class RetrospectPanel(
     private val project: Project,
@@ -47,29 +49,23 @@ internal class RetrospectPanel(
     private val composer = RetrospectComposer(palette, ::handleSaveRequest)
     private val sharedNotes = SharedNotesPanel(palette, ::handleSharedNotesSave)
     private val timeline = RetrospectTimelineView(project, palette, this)
+    private val cards = CardLayout()
+    private val contentStack = JBPanel<JBPanel<*>>().apply {
+        layout = cards
+        background = palette.editorBg
+    }
+    private val retrospectsButton = createNavToggle("Retrospects") { switchCard(RETROSPECTS_CARD) }
+    private val sharedNotesButton = createNavToggle("Shared Notes") { switchCard(SHARED_NOTES_CARD) }
+    private var currentCard: String? = null
 
     val component: JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
         background = palette.editorBg
         border = JBUI.Borders.empty()
-        val timelineScroll = JBScrollPane(timeline.component).apply {
-            border = JBUI.Borders.empty()
-            background = JBColor.PanelBackground
-            viewport.background = JBColor.PanelBackground
-        }
-        val lowerPanel = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            background = palette.editorBg
-            foreground = palette.editorFg
-            add(composer.component, BorderLayout.NORTH)
-            add(sharedNotes.component, BorderLayout.CENTER)
-        }
-        val splitter = JBSplitter(true, 0.8f).apply {
-            dividerWidth = 5
-            isOpaque = false
-            firstComponent = timelineScroll
-            secondComponent = lowerPanel
-            setHonorComponentsMinimumSize(true)
-        }
-        add(splitter, BorderLayout.CENTER)
+        add(createNavigationBar(), BorderLayout.NORTH)
+        contentStack.add(createMainView(), RETROSPECTS_CARD)
+        contentStack.add(sharedNotes.component, SHARED_NOTES_CARD)
+        add(contentStack, BorderLayout.CENTER)
+        switchCard(RETROSPECTS_CARD)
     }
 
     init {
@@ -86,6 +82,47 @@ internal class RetrospectPanel(
 
     private fun refreshRecords() {
         timeline.render(storage.getRecords())
+    }
+
+    private fun createMainView(): JComponent {
+        val timelineScroll = JBScrollPane(timeline.component).apply {
+            border = JBUI.Borders.empty()
+            background = JBColor.PanelBackground
+            viewport.background = JBColor.PanelBackground
+        }
+        return JBSplitter(true, 0.8f).apply {
+            dividerWidth = 5
+            isOpaque = false
+            firstComponent = timelineScroll
+            secondComponent = composer.component
+            setHonorComponentsMinimumSize(true)
+        }
+    }
+
+    private fun createNavigationBar(): JComponent {
+        ButtonGroup().apply {
+            add(retrospectsButton)
+            add(sharedNotesButton)
+        }
+        return JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 8, 8)).apply {
+            background = palette.editorBg
+            border = JBUI.Borders.empty(8, 12, 4, 12)
+            add(retrospectsButton.also { it.isSelected = true })
+            add(sharedNotesButton)
+        }
+    }
+
+    private fun createNavToggle(text: String, action: () -> Unit) = JToggleButton(text).apply {
+        isFocusPainted = false
+        addActionListener { action() }
+    }
+
+    private fun switchCard(card: String) {
+        if (currentCard == card) return
+        currentCard = card
+        cards.show(contentStack, card)
+        retrospectsButton.isSelected = card == RETROSPECTS_CARD
+        sharedNotesButton.isSelected = card == SHARED_NOTES_CARD
     }
 
     private fun loadSharedNotes() {
@@ -217,6 +254,11 @@ internal class RetrospectPanel(
         val logicalStart = visualToLogicalPosition(VisualPosition(startVisual, 0)).line
         val logicalEnd = visualToLogicalPosition(VisualPosition(endVisual, 0)).line
         return logicalStart to logicalEnd
+    }
+
+    companion object {
+        private const val RETROSPECTS_CARD = "retrospects"
+        private const val SHARED_NOTES_CARD = "shared_notes"
     }
 
     private data class RecordDraft(
