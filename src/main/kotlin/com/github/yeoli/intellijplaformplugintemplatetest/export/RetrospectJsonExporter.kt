@@ -33,8 +33,6 @@ class RetrospectJsonExporter(
             builder.append("\"commit\":").append(string(note.commitHash ?: "")).append(',')
             builder.append("\"file\":").append(string(note.filePath)).append(',')
             builder.append("\"snippet\":").append(string(note.snippet ?: "")).append(',')
-            val snapshotValue = note.fullSnapshot ?: ""
-            builder.append("\"fullSnapshot\":").append(string(snapshotValue)).append(',')
             builder.append("\"diffExcerpt\":").append(string(note.diffExcerpt ?: "")).append(',')
             builder.append("\"linkedTo\":").append(string(note.linkTargetId ?: "")).append(',')
             builder.append("\"linkedFrom\":").append(array(note.linkedFrom)).append(',')

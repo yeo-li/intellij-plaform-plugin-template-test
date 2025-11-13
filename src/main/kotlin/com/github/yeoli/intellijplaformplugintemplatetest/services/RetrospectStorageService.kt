@@ -41,6 +41,14 @@ class RetrospectStorageService(private val project: Project) : PersistentStateCo
         }
     }
 
+    fun removeRecordsByIds(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val removed = myState.records.removeIf { it.id in ids }
+        if (removed) {
+            notifyChange()
+        }
+    }
+
     fun replaceRecord(index: Int, updated: RetrospectRecord) {
         if (index in myState.records.indices) {
             val currentId = myState.records[index].id

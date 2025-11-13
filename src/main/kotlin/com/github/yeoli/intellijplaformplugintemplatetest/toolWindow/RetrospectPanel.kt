@@ -4,9 +4,13 @@ import com.github.yeoli.intellijplaformplugintemplatetest.services.RetrospectRec
 import com.github.yeoli.intellijplaformplugintemplatetest.services.RetrospectStorageService
 import com.github.yeoli.intellijplaformplugintemplatetest.util.RetrospectGitUtil
 import com.intellij.icons.AllIcons
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.editor.Editor
@@ -19,6 +23,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.StatusBar
@@ -53,6 +58,7 @@ internal class RetrospectPanel(
     private val composer = RetrospectComposer(palette, ::handleSaveRequest)
     private val sharedNotes = SharedNotesPanel(palette, ::handleSharedNotesSave)
     private val linkContextPanel = LinkContextPanel(palette, ::clearPendingLink)
+    private val selectedRecordIds = linkedSetOf<String>()
     private val timeline = RetrospectTimelineView(
         palette,
         RetrospectTimelineView.Interactions(
@@ -60,7 +66,8 @@ internal class RetrospectPanel(
             onSnapshot = { openSnapshotInEditor(it) },
             onDelete = { index, record -> deleteRecord(index, record) },
             onCopyLink = { copyLinkToClipboard(buildLink(it)) },
-            onLinkTo = { record -> setPendingLink(record) }
+            onLinkTo = { record -> setPendingLink(record) },
+            onSelectionChanged = ::handleSelectionChanged
         )
     )
     private val cards = CardLayout()
@@ -69,7 +76,16 @@ internal class RetrospectPanel(
         background = palette.editorBg
     }
     private val viewToggleAction = SharedNotesToggleAction()
-    private val exportAction = RetrospectExportAction(project)
+    private val selectAllAction = SelectAllAction(::selectAllRecords)
+    private val clearSelectionAction = ClearSelectionAction(::clearSelection)
+    private val exportSelectedAction = RetrospectExportAction(
+        project = project,
+        recordsProvider = ::getSelectedRecords,
+        actionText = "Export Selected",
+        actionDescription = "Export only checked retrospectives",
+        icon = AllIcons.ToolbarDecorator.Export
+    )
+    private val deleteSelectedAction = DeleteSelectedAction(project, ::getSelectedRecords, ::deleteSelectedRecords)
     private var currentCard: String? = null
     private var pendingLinkRecord: RetrospectRecord? = null
 
@@ -119,7 +135,10 @@ internal class RetrospectPanel(
     private fun createNavigationBar(): JComponent {
         val group = DefaultActionGroup().apply {
             add(viewToggleAction)
-            add(exportAction)
+            add(selectAllAction)
+            add(clearSelectionAction)
+            add(exportSelectedAction)
+            add(deleteSelectedAction)
         }
         val toolbar = ActionManager.getInstance()
             .createActionToolbar("RetrospectNavToolbar", group, true)
@@ -151,8 +170,8 @@ internal class RetrospectPanel(
         val draft = editor?.takeIf { it.selectionModel.hasSelection() }?.let { createDraft(it) }
         val record = draft?.toRecord(body) ?: createGeneralNoteRecord(editor, body)
         val linkId = pendingLinkRecord?.id
-        val recordWithLink = if (linkId != null) record.copy(linkTargetId = linkId) else record
-        storage.addRecord(recordWithLink)
+        val enrichedRecord = record.copy(linkTargetId = linkId ?: record.linkTargetId)
+        storage.addRecord(enrichedRecord)
         composer.clear()
         composer.updateStatus("Saved at ${currentTimeString()}")
         clearPendingLink()
@@ -162,6 +181,32 @@ internal class RetrospectPanel(
         val notes = rawNotes.trim()
         storage.updateSharedNotes(notes)
         sharedNotes.markSaved(currentTimeString())
+    }
+
+    private fun handleSelectionChanged(ids: Set<String>) {
+        selectedRecordIds.clear()
+        selectedRecordIds.addAll(ids)
+    }
+
+    private fun getSelectedRecords(): List<RetrospectRecord> {
+        if (selectedRecordIds.isEmpty()) return emptyList()
+        val selected = selectedRecordIds.toSet()
+        return storage.getRecords().filter { it.id in selected }
+    }
+
+    private fun deleteSelectedRecords(records: List<RetrospectRecord>) {
+        if (records.isEmpty()) return
+        val ids = records.map { it.id }.toSet()
+        storage.removeRecordsByIds(ids)
+        selectedRecordIds.removeAll(ids)
+    }
+
+    private fun selectAllRecords() {
+        timeline.selectAllRecords()
+    }
+
+    private fun clearSelection() {
+        timeline.clearSelection()
     }
 
     private fun openEditDialog(record: RetrospectRecord, index: Int) {
@@ -297,11 +342,7 @@ private inner class SharedNotesToggleAction :
 
     private fun openSnapshotInEditor(record: RetrospectRecord) {
         if (record.fullCodeSnapshot.isBlank()) {
-            Messages.showInfoMessage(
-                project,
-                "This entry does not have a captured snapshot.",
-                "No Snapshot Available"
-            )
+            StatusBar.Info.set("This entry does not have a captured snapshot.", project)
             return
         }
         val extension = record.filePath.substringAfterLast('.', "txt")
@@ -416,6 +457,7 @@ private class RetrospectComposer(
         foreground = palette.editorFg
         caretColor = palette.editorFg
         font = font.deriveFont(14f)
+        emptyText.text = "Write comment..."
     }
     private val statusLabel = JBLabel(DEFAULT_STATUS).apply {
         foreground = JBColor.gray
@@ -582,4 +624,48 @@ private class LinkContextPanel(
         component.isVisible = false
         titleLabel.text = ""
     }
+}
+
+private class DeleteSelectedAction(
+    private val project: Project,
+    private val selectionProvider: () -> List<RetrospectRecord>,
+    private val onDelete: (List<RetrospectRecord>) -> Unit
+) : DumbAwareAction("Delete Selected", "Delete all checked retrospectives", AllIcons.General.Remove) {
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val selected = selectionProvider()
+        if (selected.isEmpty()) {
+            NotificationGroupManager.getInstance()
+                .getNotificationGroup("YeoliRetrospectNotifications")
+                ?.createNotification("Delete Selected", "No retrospectives are selected.", NotificationType.WARNING)
+                ?.notify(project)
+            return
+        }
+        val confirmed = Messages.showYesNoDialog(
+            project,
+            "Delete ${selected.size} selected retrospectives?",
+            "Delete Selected",
+            Messages.getQuestionIcon()
+        )
+        if (confirmed == Messages.YES) {
+            onDelete(selected)
+        }
+    }
+
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.isEnabled = selectionProvider().isNotEmpty()
+    }
+}
+
+private class SelectAllAction(
+    private val onSelectAll: () -> Unit
+) : DumbAwareAction("Select All", "Select every retrospective entry", AllIcons.Actions.Selectall) {
+    override fun actionPerformed(e: AnActionEvent) = onSelectAll()
+}
+
+private class ClearSelectionAction(
+    private val onClear: () -> Unit
+) : DumbAwareAction("Clear Selection", "Clear all retrospective selections", AllIcons.Actions.Unselectall) {
+    override fun actionPerformed(e: AnActionEvent) = onClear()
 }

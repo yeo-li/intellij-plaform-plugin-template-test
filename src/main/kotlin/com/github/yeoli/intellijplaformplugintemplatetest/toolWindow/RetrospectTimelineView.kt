@@ -1,12 +1,14 @@
 package com.github.yeoli.intellijplaformplugintemplatetest.toolWindow
 
 import com.github.yeoli.intellijplaformplugintemplatetest.services.RetrospectRecord
+import com.intellij.icons.AllIcons
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import java.awt.AWTEvent
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.GridBagConstraints
@@ -14,10 +16,12 @@ import java.awt.GridBagLayout
 import java.awt.Insets
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.Color
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import javax.swing.JComponent
+import javax.swing.JCheckBox
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
@@ -25,6 +29,9 @@ import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
 
 private const val MAX_SNIPPET_LENGTH = 160
+private val ACTIVATED_ROW_COLOR = JBColor(Color(0x2e, 0x43, 0x6e), Color(0x2e, 0x43, 0x6e))
+private val SELECTED_ROW_COLOR = JBColor(Color(0x43, 0x45, 0x4a), Color(0x43, 0x45, 0x4a))
+private val TITLE_MUTED_COLOR = JBColor(Color(0x88, 0x88, 0x88), Color(0xc0, 0xc0, 0xc0))
 
 class RetrospectTimelineView(
     private val palette: UiPalette,
@@ -36,7 +43,8 @@ class RetrospectTimelineView(
         val onSnapshot: (RetrospectRecord) -> Unit,
         val onDelete: (Int, RetrospectRecord) -> Unit,
         val onCopyLink: (RetrospectRecord) -> Unit,
-        val onLinkTo: (RetrospectRecord) -> Unit
+        val onLinkTo: (RetrospectRecord) -> Unit,
+        val onSelectionChanged: (Set<String>) -> Unit
     )
 
     private val listPanel = JBPanel<JBPanel<*>>(GridBagLayout()).apply {
@@ -50,23 +58,22 @@ class RetrospectTimelineView(
         viewport.background = JBColor.PanelBackground
         horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
         verticalScrollBar.unitIncrement = 24
-        addMouseWheelListener { e ->
-            val scrollBar = verticalScrollBar
-            val delta = e.unitsToScroll * scrollBar.unitIncrement
-            scrollBar.value = (scrollBar.value + delta).coerceIn(scrollBar.minimum, scrollBar.maximum)
-        }
     }
     val component: JComponent = scrollPane
 
     private val rowByIndex = mutableMapOf<Int, ListRow>()
     private var selectedIndex: Int? = null
     private var records: List<RetrospectRecord> = emptyList()
+    private val selectedRecordIds = linkedSetOf<String>()
+    private var activatedRecordId: String? = null
 
     fun render(records: List<RetrospectRecord>) {
         this.records = records
         listPanel.removeAll()
         rowByIndex.clear()
         selectedIndex = null
+        val existingIds = records.map { it.id }.toSet()
+        selectedRecordIds.retainAll(existingIds)
 
         if (records.isEmpty()) {
             val placeholder = JBLabel("No retrospectives recorded yet.").apply {
@@ -128,6 +135,21 @@ class RetrospectTimelineView(
 
         listPanel.revalidate()
         listPanel.repaint()
+        interactions.onSelectionChanged(selectedRecordIds.toSet())
+    }
+
+    fun selectAllRecords() {
+        selectedRecordIds.clear()
+        selectedRecordIds.addAll(records.map { it.id })
+        rowByIndex.values.forEach { it.setChecked(true) }
+        interactions.onSelectionChanged(selectedRecordIds.toSet())
+    }
+
+    fun clearSelection() {
+        if (selectedRecordIds.isEmpty()) return
+        selectedRecordIds.clear()
+        rowByIndex.values.forEach { it.setChecked(false) }
+        interactions.onSelectionChanged(emptySet())
     }
 
     private fun selectRow(index: Int, ensureVisible: Boolean = false) {
@@ -149,11 +171,19 @@ class RetrospectTimelineView(
         return true
     }
 
-    private fun createDateLabel(date: String) = JBLabel(date).apply {
-        font = JBFont.medium()
-        foreground = JBColor.gray
-        border = JBUI.Borders.empty(4, 12, 4, 12)
-    }
+    private fun createDateLabel(date: String): JComponent =
+        JBPanel<JBPanel<*>>(BorderLayout()).apply {
+            isOpaque = true
+            background = JBColor(Color(0xf0, 0xf2, 0xf7), Color(0x25, 0x26, 0x2a))
+            border = JBUI.Borders.compound(
+                JBUI.Borders.customLine(JBColor(Color(0xe3, 0xe6, 0xed), Color(0x30, 0x30, 0x34)), 1),
+                JBUI.Borders.empty(4, 12, 2, 12)
+            )
+            add(JBLabel(date).apply {
+                font = JBFont.medium()
+                foreground = JBColor(Color(0x55, 0x5a, 0x68), Color(0xc0, 0xc0, 0xc0))
+            }, BorderLayout.WEST)
+        }
 
     private inner class ListRow(
         private val record: RetrospectRecord,
@@ -161,29 +191,54 @@ class RetrospectTimelineView(
     ) : JBPanel<JBPanel<*>>(BorderLayout()) {
 
         private val defaultBorder = JBUI.Borders.empty(10, 12)
-        private val selectedBorder = JBUI.Borders.merge(
-            JBUI.Borders.customLine(palette.borderColor, 1),
-            JBUI.Borders.empty(8, 10),
-            true
-        )
+        private var isRowSelected = false
+        private lateinit var rowContainer: JBPanel<JBPanel<*>>
+        private lateinit var timeLabel: JBLabel
+        private lateinit var titleLabel: JBLabel
+        private val checkBox: JCheckBox
+        private var suppressToggle = false
 
         init {
             isOpaque = true
             background = palette.listRowBg
             border = defaultBorder
 
+            checkBox = JCheckBox().apply {
+                isOpaque = false
+                isSelected = selectedRecordIds.contains(record.id)
+                addActionListener {
+                    if (!suppressToggle) {
+                        toggleSelection(record.id, isSelected)
+                    }
+                }
+            }
+
+            val content = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+                isOpaque = false
+            }
+
             val title = record.filePath.substringAfterLast('/').ifBlank { "General Note" }
+            val timePanel = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+                isOpaque = false
+            }
+            timeLabel = JBLabel(formatTime(record.timestamp)).apply {
+                foreground = JBColor.gray
+                font = JBFont.small()
+            }
+            timePanel.add(timeLabel)
+            if (record.fullCodeSnapshot.isNotBlank()) {
+                timePanel.add(JBLabel(AllIcons.FileTypes.Any_type).apply {
+                    toolTipText = "Snapshot included"
+                })
+            }
             val header = JBPanel<JBPanel<*>>(BorderLayout()).apply {
                 isOpaque = false
-                val timeLabel = JBLabel(formatTime(record.timestamp)).apply {
-                    foreground = JBColor.gray
-                    font = JBFont.small()
-                }
-                val titleLabel = JBLabel(title).apply {
+                titleLabel = JBLabel(title).apply {
                     font = JBFont.medium()
+                    foreground = TITLE_MUTED_COLOR
                     border = JBUI.Borders.empty(0, 8, 0, 0)
                 }
-                add(timeLabel, BorderLayout.WEST)
+                add(timePanel, BorderLayout.WEST)
                 add(titleLabel, BorderLayout.CENTER)
             }
 
@@ -200,17 +255,25 @@ class RetrospectTimelineView(
             val meta = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 12, 0)).apply {
                 isOpaque = false
                 foreground = JBColor.gray
-                if (record.selectedSnippet.isNotBlank()) {
-                    add(JBLabel("Snippet captured").apply {
-                        foreground = JBColor.gray
-                        font = JBFont.small()
-                    })
-                }
             }
 
-            add(header, BorderLayout.NORTH)
-            add(snippet, BorderLayout.CENTER)
-            add(meta, BorderLayout.SOUTH)
+            val footer = meta
+            content.add(header, BorderLayout.NORTH)
+            content.add(snippet, BorderLayout.CENTER)
+            content.add(footer, BorderLayout.SOUTH)
+
+            rowContainer = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+                isOpaque = true
+                background = palette.listRowBg
+                add(checkBox, BorderLayout.WEST)
+                add(content, BorderLayout.CENTER)
+            }
+
+            add(rowContainer, BorderLayout.CENTER)
+            updateBackground()
+            propagateClicks(content)
+            propagateClicks(snippet)
+            propagateClicks(meta)
 
             componentPopupMenu = createPopupMenu()
             addMouseListener(object : MouseAdapter() {
@@ -219,17 +282,20 @@ class RetrospectTimelineView(
                         selectRow(recordIndex)
                         if (e.clickCount == 2) {
                             interactions.onSnapshot(record)
+                            markActivated(record.id)
                         }
                     } else if (SwingUtilities.isRightMouseButton(e)) {
                         selectRow(recordIndex)
                     }
                 }
+
             })
         }
 
         fun setSelected(selected: Boolean) {
-            background = if (selected) palette.listRowSelectedBg else palette.listRowBg
-            border = if (selected) selectedBorder else defaultBorder
+            isRowSelected = selected
+            border = defaultBorder
+            updateBackground()
         }
 
         private fun createPopupMenu() = JPopupMenu().apply {
@@ -259,10 +325,55 @@ class RetrospectTimelineView(
                 container.scrollRectToVisible(bounds)
             }
         }
+
+        private fun updateBackground() {
+            val base = when {
+                record.id == activatedRecordId -> ACTIVATED_ROW_COLOR
+                isRowSelected -> SELECTED_ROW_COLOR
+                else -> palette.listRowBg
+            }
+            background = base
+            rowContainer.background = base
+        }
+
+        fun setChecked(checked: Boolean) {
+            suppressToggle = true
+            checkBox.isSelected = checked
+            suppressToggle = false
+        }
+
+        fun refreshVisualState() = updateBackground()
+
+        private fun propagateClicks(component: JComponent) {
+            component.addMouseListener(object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (SwingUtilities.isLeftMouseButton(e)) {
+                        this@ListRow.dispatchEvent(SwingUtilities.convertMouseEvent(component, e, this@ListRow))
+                    }
+                }
+            })
+        }
     }
 
     private fun truncate(value: String): String =
         if (value.length <= MAX_SNIPPET_LENGTH) value else value.take(MAX_SNIPPET_LENGTH - 1).trimEnd() + "…"
+
+    private fun toggleSelection(recordId: String, selected: Boolean) {
+        val changed = if (selected) {
+            selectedRecordIds.add(recordId)
+        } else {
+            selectedRecordIds.remove(recordId)
+        }
+        if (changed) {
+            interactions.onSelectionChanged(selectedRecordIds.toSet())
+        }
+    }
+
+    private fun markActivated(recordId: String) {
+        if (activatedRecordId == recordId) return
+        activatedRecordId = recordId
+        rowByIndex.values.forEach { it.refreshVisualState() }
+    }
 
     private fun formatDate(timestamp: String): String =
         runCatching { LocalDate.parse(timestamp.substring(0, 10)) }
