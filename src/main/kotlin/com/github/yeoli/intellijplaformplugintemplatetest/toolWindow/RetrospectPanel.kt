@@ -41,6 +41,7 @@ import java.awt.CardLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.Point
 import java.awt.datatransfer.StringSelection
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -445,11 +446,15 @@ data class UiPalette(
     val listRowSelectedBg: JBColor = JBColor(Color(0xE3, 0xF2, 0xFD), Color(0x1F, 0x3B, 0x4D))
 )
 
+
 private class RetrospectComposer(
     private val palette: UiPalette,
     private val onRequestSave: (String) -> Unit
 ) {
-    private val descriptionArea = JBTextArea(6, 40).apply {
+    private val descriptionArea = object : JBTextArea(6, 40) {
+        override fun getLocationOnScreen(): Point =
+            if (isShowing) super.getLocationOnScreen() else Point(0, 0)
+    }.apply {
         lineWrap = true
         wrapStyleWord = true
         border = JBUI.Borders.empty(8, 12, 8, 12)

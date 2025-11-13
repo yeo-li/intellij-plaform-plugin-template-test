@@ -227,7 +227,7 @@ class RetrospectTimelineView(
             }
             timePanel.add(timeLabel)
             if (record.fullCodeSnapshot.isNotBlank()) {
-                timePanel.add(JBLabel(AllIcons.FileTypes.Any_type).apply {
+                timePanel.add(JBLabel(AllIcons.Actions.Preview).apply {
                     toolTipText = "Snapshot included"
                 })
             }

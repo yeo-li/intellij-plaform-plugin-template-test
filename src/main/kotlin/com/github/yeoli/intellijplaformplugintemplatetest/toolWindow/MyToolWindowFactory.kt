@@ -1,5 +1,6 @@
 package com.github.yeoli.intellijplaformplugintemplatetest.toolWindow
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
@@ -21,6 +22,7 @@ class MyToolWindowFactory : ToolWindowFactory {
     }
 
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
+        toolWindow.setIcon(AllIcons.Actions.Annotate)
         val panel = RetrospectPanel(project, toolWindow.disposable)
         val content = ContentFactory.getInstance().createContent(panel.component, null, false)
         content.isCloseable = false
