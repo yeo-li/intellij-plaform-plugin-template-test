@@ -69,6 +69,7 @@ internal class RetrospectPanel(
         background = palette.editorBg
     }
     private val viewToggleAction = SharedNotesToggleAction()
+    private val exportAction = RetrospectExportAction(project)
     private var currentCard: String? = null
     private var pendingLinkRecord: RetrospectRecord? = null
 
@@ -116,7 +117,10 @@ internal class RetrospectPanel(
     }
 
     private fun createNavigationBar(): JComponent {
-        val group = DefaultActionGroup().apply { add(viewToggleAction) }
+        val group = DefaultActionGroup().apply {
+            add(viewToggleAction)
+            add(exportAction)
+        }
         val toolbar = ActionManager.getInstance()
             .createActionToolbar("RetrospectNavToolbar", group, true)
             .apply {

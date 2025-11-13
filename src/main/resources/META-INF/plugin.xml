@@ -21,6 +21,7 @@ For more information visit the
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow factoryClass="com.github.yeoli.intellijplaformplugintemplatetest.toolWindow.MyToolWindowFactory" id="MyToolWindow"/>
         <postStartupActivity implementation="com.github.yeoli.intellijplaformplugintemplatetest.startup.MyProjectActivity" />
+        <notificationGroup id="YeoliRetrospectNotifications" displayType="BALLOON" isLogByDefault="true"/>
 
     </extensions>
 </idea-plugin>
