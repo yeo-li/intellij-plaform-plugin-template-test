@@ -6,6 +6,7 @@ import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.project.Project
 import com.intellij.util.messages.Topic
+import java.util.UUID
 
 @Service(Service.Level.PROJECT)
 @State(
@@ -24,11 +25,12 @@ class RetrospectStorageService(private val project: Project) : PersistentStateCo
     override fun getState(): State = myState
 
     override fun loadState(state: State) {
+        state.records.forEach { ensureRecordId(it) }
         myState = state
     }
 
     fun addRecord(record: RetrospectRecord) {
-        myState.records.add(record)
+        myState.records.add(record.copy(id = record.id.ifBlank { UUID.randomUUID().toString() }))
         notifyChange()
     }
 
@@ -41,7 +43,9 @@ class RetrospectStorageService(private val project: Project) : PersistentStateCo
 
     fun replaceRecord(index: Int, updated: RetrospectRecord) {
         if (index in myState.records.indices) {
-            myState.records[index] = updated
+            val currentId = myState.records[index].id
+            val replacement = updated.copy(id = updated.id.ifBlank { currentId })
+            myState.records[index] = replacement
             notifyChange()
         }
     }
@@ -67,6 +71,16 @@ class RetrospectStorageService(private val project: Project) : PersistentStateCo
 
     private fun notifyChange() {
         project.messageBus.syncPublisher(TOPIC).onRecordsChanged(myState.records)
+    }
+
+    private fun ensureRecordId(record: RetrospectRecord) {
+        if (record.id.isBlank()) {
+            record.id = UUID.randomUUID().toString()
+        }
+    }
+
+    init {
+        myState.records.forEach { ensureRecordId(it) }
     }
 
     fun interface RetrospectListener {

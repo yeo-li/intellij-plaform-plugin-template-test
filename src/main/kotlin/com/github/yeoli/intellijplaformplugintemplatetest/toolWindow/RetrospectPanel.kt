@@ -3,7 +3,12 @@ package com.github.yeoli.intellijplaformplugintemplatetest.toolWindow
 import com.github.yeoli.intellijplaformplugintemplatetest.services.RetrospectRecord
 import com.github.yeoli.intellijplaformplugintemplatetest.services.RetrospectStorageService
 import com.github.yeoli.intellijplaformplugintemplatetest.util.RetrospectGitUtil
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.VisualPosition
@@ -13,8 +18,10 @@ import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.wm.StatusBar
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
@@ -29,34 +36,41 @@ import java.awt.CardLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.time.LocalDate
+import java.awt.datatransfer.StringSelection
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import javax.swing.BoxLayout
-import javax.swing.ButtonGroup
 import javax.swing.JButton
 import javax.swing.JComponent
-import javax.swing.JToggleButton
 
 internal class RetrospectPanel(
     private val project: Project,
     parentDisposable: Disposable
-) : RetrospectTimelineView.Callbacks {
+) {
 
     private val storage = RetrospectStorageService.getInstance(project)
     private val palette = UiPalette()
     private val composer = RetrospectComposer(palette, ::handleSaveRequest)
     private val sharedNotes = SharedNotesPanel(palette, ::handleSharedNotesSave)
-    private val timeline = RetrospectTimelineView(project, palette, this)
+    private val linkContextPanel = LinkContextPanel(palette, ::clearPendingLink)
+    private val timeline = RetrospectTimelineView(
+        palette,
+        RetrospectTimelineView.Interactions(
+            onEdit = { record, index -> openEditDialog(record, index) },
+            onSnapshot = { openSnapshotInEditor(it) },
+            onDelete = { index, record -> deleteRecord(index, record) },
+            onCopyLink = { copyLinkToClipboard(buildLink(it)) },
+            onLinkTo = { record -> setPendingLink(record) }
+        )
+    )
     private val cards = CardLayout()
     private val contentStack = JBPanel<JBPanel<*>>().apply {
         layout = cards
         background = palette.editorBg
     }
-    private val retrospectsButton = createNavToggle("Retrospects") { switchCard(RETROSPECTS_CARD) }
-    private val sharedNotesButton = createNavToggle("Shared Notes") { switchCard(SHARED_NOTES_CARD) }
+    private val viewToggleAction = SharedNotesToggleAction()
     private var currentCard: String? = null
+    private var pendingLinkRecord: RetrospectRecord? = null
 
     val component: JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
         background = palette.editorBg
@@ -81,48 +95,42 @@ internal class RetrospectPanel(
     }
 
     private fun refreshRecords() {
-        timeline.render(storage.getRecords())
+        val records = storage.getRecords()
+        timeline.render(records)
     }
 
     private fun createMainView(): JComponent {
-        val timelineScroll = JBScrollPane(timeline.component).apply {
-            border = JBUI.Borders.empty()
-            background = JBColor.PanelBackground
-            viewport.background = JBColor.PanelBackground
+        val lowerPanel = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+            background = palette.editorBg
+            add(linkContextPanel.component, BorderLayout.NORTH)
+            add(composer.component, BorderLayout.CENTER)
         }
-        return JBSplitter(true, 0.8f).apply {
+        val splitter = JBSplitter(true, 0.8f).apply {
             dividerWidth = 5
             isOpaque = false
-            firstComponent = timelineScroll
-            secondComponent = composer.component
+            firstComponent = timeline.component
+            secondComponent = lowerPanel
             setHonorComponentsMinimumSize(true)
         }
+        return splitter
     }
 
     private fun createNavigationBar(): JComponent {
-        ButtonGroup().apply {
-            add(retrospectsButton)
-            add(sharedNotesButton)
-        }
-        return JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 8, 8)).apply {
-            background = palette.editorBg
-            border = JBUI.Borders.empty(8, 12, 4, 12)
-            add(retrospectsButton.also { it.isSelected = true })
-            add(sharedNotesButton)
-        }
-    }
-
-    private fun createNavToggle(text: String, action: () -> Unit) = JToggleButton(text).apply {
-        isFocusPainted = false
-        addActionListener { action() }
+        val group = DefaultActionGroup().apply { add(viewToggleAction) }
+        val toolbar = ActionManager.getInstance()
+            .createActionToolbar("RetrospectNavToolbar", group, true)
+            .apply {
+                targetComponent = null
+                component.background = palette.editorBg
+                component.border = JBUI.Borders.empty(6, 12, 4, 12)
+            }
+        return toolbar.component
     }
 
     private fun switchCard(card: String) {
         if (currentCard == card) return
         currentCard = card
         cards.show(contentStack, card)
-        retrospectsButton.isSelected = card == RETROSPECTS_CARD
-        sharedNotesButton.isSelected = card == SHARED_NOTES_CARD
     }
 
     private fun loadSharedNotes() {
@@ -138,9 +146,12 @@ internal class RetrospectPanel(
         val editor = FileEditorManager.getInstance(project).selectedTextEditor
         val draft = editor?.takeIf { it.selectionModel.hasSelection() }?.let { createDraft(it) }
         val record = draft?.toRecord(body) ?: createGeneralNoteRecord(editor, body)
-        storage.addRecord(record)
+        val linkId = pendingLinkRecord?.id
+        val recordWithLink = if (linkId != null) record.copy(linkTargetId = linkId) else record
+        storage.addRecord(recordWithLink)
         composer.clear()
         composer.updateStatus("Saved at ${currentTimeString()}")
+        clearPendingLink()
     }
 
     private fun handleSharedNotesSave(rawNotes: String) {
@@ -148,6 +159,90 @@ internal class RetrospectPanel(
         storage.updateSharedNotes(notes)
         sharedNotes.markSaved(currentTimeString())
     }
+
+    private fun openEditDialog(record: RetrospectRecord, index: Int) {
+        val editorArea = JBTextArea(record.comment, 10, 50).apply {
+            lineWrap = true
+            wrapStyleWord = true
+            border = JBUI.Borders.empty(8)
+        }
+        val panel = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+            border = JBUI.Borders.empty(10)
+            add(JBLabel("Update comment:"), BorderLayout.NORTH)
+            add(JBScrollPane(editorArea), BorderLayout.CENTER)
+        }
+        val dialog = object : com.intellij.openapi.ui.DialogWrapper(project) {
+            init {
+                title = "Edit Retrospective"
+                init()
+            }
+
+            override fun createCenterPanel(): JComponent = panel
+        }
+        if (dialog.showAndGet()) {
+            val newComment = editorArea.text.trim()
+            if (newComment != record.comment) {
+                storage.replaceRecord(index, record.copy(comment = newComment))
+            }
+        }
+    }
+
+    private fun deleteRecord(index: Int, record: RetrospectRecord) {
+        val confirm = Messages.showYesNoDialog(
+            project,
+            "Delete retrospective created at ${record.timestamp}?",
+            "Delete Retrospective",
+            Messages.getQuestionIcon()
+        )
+        if (confirm == Messages.YES) {
+            storage.removeRecordAt(index)
+        }
+    }
+
+    private fun setPendingLink(record: RetrospectRecord) {
+        pendingLinkRecord = record
+        linkContextPanel.show(record)
+    }
+
+    private fun clearPendingLink() {
+        pendingLinkRecord = null
+        linkContextPanel.hide()
+    }
+
+    private fun copyLinkToClipboard(link: String) {
+        CopyPasteManager.getInstance().setContents(StringSelection(link))
+        StatusBar.Info.set("Copied retrospective link $link", project)
+    }
+
+    private fun buildLink(record: RetrospectRecord) = "retrospect://${record.id}"
+
+private inner class SharedNotesToggleAction :
+    ToggleAction("Timeline", "Toggle Timeline / Shared Notes", AllIcons.General.History) {
+
+    override fun isSelected(e: com.intellij.openapi.actionSystem.AnActionEvent): Boolean =
+        currentCard == SHARED_NOTES_CARD
+
+    override fun setSelected(e: com.intellij.openapi.actionSystem.AnActionEvent, state: Boolean) {
+        val target = if (state) SHARED_NOTES_CARD else RETROSPECTS_CARD
+        switchCard(target)
+    }
+
+    override fun update(e: com.intellij.openapi.actionSystem.AnActionEvent) {
+        super.update(e)
+        val showingShared = currentCard == SHARED_NOTES_CARD
+        if (showingShared) {
+            e.presentation.text = "Show Timeline"
+            e.presentation.description = "Convert view to Timeline"
+            e.presentation.icon = AllIcons.General.History
+        } else {
+            e.presentation.text = "Show Shared Notes"
+            e.presentation.description = "Convert view to Shared Notes"
+            e.presentation.icon = AllIcons.Toolwindows.Documentation
+        }
+    }
+
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+}
 
     private fun currentTimeString(): String =
         LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -197,6 +292,14 @@ internal class RetrospectPanel(
     }
 
     private fun openSnapshotInEditor(record: RetrospectRecord) {
+        if (record.fullCodeSnapshot.isBlank()) {
+            Messages.showInfoMessage(
+                project,
+                "This entry does not have a captured snapshot.",
+                "No Snapshot Available"
+            )
+            return
+        }
         val extension = record.filePath.substringAfterLast('.', "txt")
         val sanitizedTimestamp = record.timestamp.replace(Regex("[^0-9A-Za-z_-]"), "_")
         val fileName = "retrospect_$sanitizedTimestamp.$extension"
@@ -287,23 +390,14 @@ internal class RetrospectPanel(
         )
     }
 
-    override fun onRequestSnapshot(record: RetrospectRecord) {
-        openSnapshotInEditor(record)
-    }
-
-    override fun onRequestDelete(index: Int, record: RetrospectRecord) {
-        storage.removeRecordAt(index)
-    }
-
-    override fun onRequestUpdate(index: Int, updated: RetrospectRecord) {
-        storage.replaceRecord(index, updated)
-    }
 }
 
-private data class UiPalette(
+data class UiPalette(
     val editorBg: JBColor = JBColor(Color(247, 248, 250), Color(0x1E, 0x1F, 0x22)),
     val editorFg: JBColor = JBColor(Color(32, 32, 32), Color(230, 230, 230)),
-    val borderColor: JBColor = JBColor(Color(0x2b, 0x2d, 0x30), Color(0x2b, 0x2d, 0x30))
+    val borderColor: JBColor = JBColor(Color(0x2b, 0x2d, 0x30), Color(0x2b, 0x2d, 0x30)),
+    val listRowBg: JBColor = JBColor(Color(0xF7, 0xF8, 0xFA), Color(0x2B, 0x2D, 0x30)),
+    val listRowSelectedBg: JBColor = JBColor(Color(0xE3, 0xF2, 0xFD), Color(0x1F, 0x3B, 0x4D))
 )
 
 private class RetrospectComposer(
@@ -452,223 +546,36 @@ private class SharedNotesPanel(
     }
 }
 
-private class RetrospectTimelineView(
-    private val project: Project,
+private class LinkContextPanel(
     private val palette: UiPalette,
-    private val callbacks: Callbacks
+    private val onClear: () -> Unit
 ) {
-    val component: JBPanel<JBPanel<*>> = JBPanel<JBPanel<*>>().apply {
-        layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        border = JBUI.Borders.empty()
-        isOpaque = false
-        background = JBColor.PanelBackground
+    private val titleLabel = JBLabel("").apply {
+        foreground = JBColor.gray
     }
-
-    fun render(records: List<RetrospectRecord>) {
-        component.removeAll()
-        if (records.isEmpty()) {
-            component.add(
-                JBLabel("No retrospectives recorded yet.").apply {
-                    border = JBUI.Borders.empty(16)
-                    horizontalAlignment = JBLabel.CENTER
-                }
-            )
-        } else {
-            var currentDateLabel: String? = null
-            records.forEachIndexed { index, record ->
-                val isFirst = index == 0
-                val isLast = index == records.lastIndex
-                val recordDate = formatDate(record.timestamp)
-                if (recordDate != currentDateLabel) {
-                    currentDateLabel = recordDate
-                    component.add(createDateHeader(recordDate))
-                }
-                component.add(createTimelineEntry(record, index, isFirst, isLast))
-            }
-        }
-        component.revalidate()
-        component.repaint()
+    private val clearButton = JButton("Cancel Link").apply {
+        addActionListener { onClear() }
     }
-
-    private fun createDateHeader(date: String) = JBLabel("- $date -").apply {
-        border = JBUI.Borders.empty(12, 0, 6, 0)
-        horizontalAlignment = JBLabel.CENTER
-    }
-
-    private fun createTimelineEntry(
-        record: RetrospectRecord,
-        index: Int,
-        isFirst: Boolean,
-        isLast: Boolean
-    ): JComponent {
-        val container = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            border = JBUI.Borders.empty(8, 0)
-            isOpaque = false
-        }
-        container.add(TimelineMarker(isFirst, isLast, palette.borderColor), BorderLayout.WEST)
-
-        val content = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            border = JBUI.Borders.empty(12, 0, 12, 12)
-            background = JBColor.PanelBackground
-        }
-
-        val time = record.timestamp.takeIf { it.isNotBlank() }?.let { formatTime(it) } ?: "--:--"
-        val (summaryText, bodyText) = splitComment(record.comment)
-        val descriptor = if (record.filePath.isBlank()) "General Note" else record.filePath.substringAfterLast('/')
-        val headline = if (summaryText.isNotBlank()) summaryText else descriptor
-        val title = JBLabel("$time • $headline").apply {
-            font = font.deriveFont(13f)
-        }
-
-        val commentStack = JBPanel<JBPanel<*>>().apply {
-            layout = CardLayout()
-            isOpaque = false
-        }
-        val cardLayout = commentStack.layout as CardLayout
-        val commentView = JBTextArea(
-            bodyText.ifBlank { summaryText.ifBlank { "(No comment provided)" } }
-        ).apply {
-            lineWrap = true
-            wrapStyleWord = true
-            isEditable = false
-            background = content.background
-            border = JBUI.Borders.empty(8, 0, 12, 0)
-        }
-        val commentEditor = JBTextArea(record.comment).apply {
-            lineWrap = true
-            wrapStyleWord = true
-            border = JBUI.Borders.empty(8, 0, 12, 0)
-        }
-        commentStack.add(commentView, "view")
-        commentStack.add(commentEditor, "edit")
-
-        val saveEditButton = JButton("Save").apply { isVisible = false }
-        val cancelEditButton = JButton("Cancel").apply { isVisible = false }
-        lateinit var editButton: JButton
-
-        fun enterEditMode() {
-            commentEditor.text = record.comment
-            cardLayout.show(commentStack, "edit")
-            editButton.isEnabled = false
-            saveEditButton.isVisible = true
-            cancelEditButton.isVisible = true
-        }
-
-        fun exitEditMode(updateView: Boolean) {
-            if (updateView) {
-                val newText = commentEditor.text.trim().ifBlank { "(No comment provided)" }
-                commentView.text = newText
-            }
-            cardLayout.show(commentStack, "view")
-            editButton.isEnabled = true
-            saveEditButton.isVisible = false
-            cancelEditButton.isVisible = false
-        }
-
-        editButton = createActionButton("Edit") { enterEditMode() }
-
-        val actions = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
-            isOpaque = false
-            add(editButton)
-            add(saveEditButton)
-            add(cancelEditButton)
-            if (record.fullCodeSnapshot.isNotBlank()) {
-                add(createActionButton("View Snapshot") { callbacks.onRequestSnapshot(record) })
-            }
-            add(createActionButton("Delete") { deleteRecord(index, record) })
-        }
-
-        val metaPanel = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            isOpaque = false
-            add(title, BorderLayout.NORTH)
-        }
-
-        content.add(metaPanel, BorderLayout.NORTH)
-        content.add(commentStack, BorderLayout.CENTER)
-        content.add(actions, BorderLayout.SOUTH)
-
-        container.add(content, BorderLayout.CENTER)
-
-        saveEditButton.addActionListener {
-            val newComment = commentEditor.text.trim()
-            if (newComment != record.comment) {
-                callbacks.onRequestUpdate(index, record.copy(comment = newComment))
-            }
-            exitEditMode(true)
-        }
-        cancelEditButton.addActionListener { exitEditMode(false) }
-
-        return container
-    }
-
-    private fun deleteRecord(index: Int, record: RetrospectRecord) {
-        val confirm = Messages.showYesNoDialog(
-            project,
-            "Delete retrospective created at ${record.timestamp}?",
-            "Delete Retrospective",
-            Messages.getQuestionIcon()
+    val component: JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+        background = palette.editorBg
+        border = JBUI.Borders.merge(
+            JBUI.Borders.customLine(palette.borderColor, 0, 0, 1, 0),
+            JBUI.Borders.empty(6, 12),
+            true
         )
-        if (confirm == Messages.YES) {
-            callbacks.onRequestDelete(index, record)
-        }
+        add(titleLabel, BorderLayout.CENTER)
+        add(clearButton, BorderLayout.EAST)
+        isVisible = false
     }
 
-    private fun createActionButton(text: String, action: () -> Unit): JButton =
-        JButton(text).apply { addActionListener { action() } }
-
-    private fun formatDate(timestamp: String): String =
-        runCatching { LocalDate.parse(timestamp.substring(0, 10)) }
-            .getOrNull()
-            ?.format(DateTimeFormatter.ISO_LOCAL_DATE)
-            ?: timestamp.substringBefore('T', timestamp)
-
-    private fun formatTime(timestamp: String): String =
-        runCatching { LocalDateTime.parse(timestamp) }
-            .getOrNull()
-            ?.format(DateTimeFormatter.ofPattern("HH:mm"))
-            ?: timestamp.take(5)
-
-    private fun splitComment(comment: String): Pair<String, String> {
-        if (comment.isBlank()) return "" to ""
-        val parts = comment.split("\n\n", limit = 2)
-        val summary = parts[0].trim()
-        val body = if (parts.size > 1) parts[1].trim() else ""
-        return summary to body
+    fun show(record: RetrospectRecord) {
+        val title = record.filePath.substringAfterLast('/').ifBlank { "General Note" }
+        titleLabel.text = "Linking to: $title · ${record.id.take(8)}"
+        component.isVisible = true
     }
 
-    interface Callbacks {
-        fun onRequestSnapshot(record: RetrospectRecord)
-        fun onRequestDelete(index: Int, record: RetrospectRecord)
-        fun onRequestUpdate(index: Int, updated: RetrospectRecord)
-    }
-}
-
-private class TimelineMarker(
-    private val isFirst: Boolean,
-    private val isLast: Boolean,
-    private val borderColor: JBColor
-) : JComponent() {
-    init {
-        preferredSize = Dimension(32, 120)
-        minimumSize = Dimension(32, 60)
-        maximumSize = Dimension(32, Int.MAX_VALUE)
-        isOpaque = false
-    }
-
-    override fun paintComponent(g: java.awt.Graphics) {
-        val g2 = g as java.awt.Graphics2D
-        g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
-        val centerX = width / 2
-        g2.color = borderColor
-        if (!isFirst) {
-            g2.drawLine(centerX, 0, centerX, height / 2)
-        }
-        if (!isLast) {
-            g2.drawLine(centerX, height / 2, centerX, height)
-        }
-        g2.color = JBColor(Color(76, 175, 80), Color(76, 175, 80))
-        g2.fillOval(centerX - 6, height / 2 - 6, 12, 12)
-        g2.color = borderColor
-        g2.drawOval(centerX - 6, height / 2 - 6, 12, 12)
+    fun hide() {
+        component.isVisible = false
+        titleLabel.text = ""
     }
 }

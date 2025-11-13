@@ -1,9 +1,12 @@
 package com.github.yeoli.intellijplaformplugintemplatetest.services
 
 import com.intellij.util.xmlb.annotations.Tag
+import java.util.UUID
 
 @Tag("RetrospectRecord")
 data class RetrospectRecord(
+    var id: String = UUID.randomUUID().toString(),
+    var linkTargetId: String? = null,
     var timestamp: String = "",
     var commitHash: String? = null,
     var filePath: String = "",
