@@ -38,7 +38,7 @@
         <toolWindow
                 id="DevLog"
                 factoryClass="com.github.yeoli.intellijplaformplugintemplatetest.toolWindow.MyToolWindowFactory"
-                anchor="right"
+                anchor="left"
                 />
 
         <!-- Startup Activity -->
