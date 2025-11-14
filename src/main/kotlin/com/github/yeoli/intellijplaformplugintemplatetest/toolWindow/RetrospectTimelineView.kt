@@ -32,7 +32,6 @@ private const val MAX_SNIPPET_LENGTH = 160
 private val ACTIVATED_ROW_COLOR = JBColor(Color(0x2e, 0x43, 0x6e), Color(0x2e, 0x43, 0x6e))
 private val SELECTED_ROW_COLOR = JBColor(Color(0x43, 0x45, 0x4a), Color(0x43, 0x45, 0x4a))
 private val TITLE_MUTED_COLOR = JBColor(Color(0x88, 0x88, 0x88), Color(0xc0, 0xc0, 0xc0))
-private val DATE_LABEL_BG = JBColor(Color(0xf5, 0xf6, 0xf8), Color(0x1e, 0x1f, 0x22))
 private val DATE_LABEL_BORDER = JBColor(Color(0xe3, 0xe6, 0xed), Color(0x33, 0x34, 0x38))
 private val DATE_LABEL_TEXT = JBColor(Color(0x4d5160), Color(0xb8bcc9))
 
@@ -52,7 +51,7 @@ class RetrospectTimelineView(
 
     private val listPanel = JBPanel<JBPanel<*>>(GridBagLayout()).apply {
         border = JBUI.Borders.empty(8)
-        isOpaque = false
+        isOpaque = true
         background = JBColor.PanelBackground
     }
     private val scrollPane = JScrollPane(listPanel).apply {
@@ -177,25 +176,13 @@ class RetrospectTimelineView(
     private fun createDateLabel(date: String): JComponent =
         JBPanel<JBPanel<*>>(BorderLayout()).apply {
             isOpaque = true
-
-            // 1) 날짜 배경색을 더 어둡게 조정
-            background = JBColor(
-                Color(0x1e1f22),  // 라이트 모드용 더 어두운 회색
-                Color(0x1e1f22)   // 다크 모드용 더 어두운 톤
-            )
-
-            // 2) 좌우 패딩 없이 border를 간단하게
+            background = Color(0x25, 0x26, 0x2A)
             border = JBUI.Borders.empty(6, 0, 6, 0)
-
-            // 3) 날짜 텍스트 패딩 추가 및 시각적으로 더 명확하게
-            add(
-                JBLabel(date).apply {
-                    foreground = JBColor(Color(0xd0d3d8), Color(0xd0d3d8)) // 더 밝은 텍스트
-                    font = JBFont.medium()
-                    border = JBUI.Borders.empty(0, 12, 0, 12) // ← 텍스트 좌우 간격
-                },
-                BorderLayout.WEST
-            )
+            add(JBLabel(date).apply {
+                font = JBFont.medium()
+                foreground = DATE_LABEL_TEXT
+                border = JBUI.Borders.empty(0, 12, 0, 12)
+            }, BorderLayout.WEST)
         }
 
     private inner class ListRow(

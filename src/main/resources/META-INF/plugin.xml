@@ -1,35 +1,66 @@
 <!-- Plugin Configuration File. Read more: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
 <idea-plugin>
+    <!-- ======================= -->
+    <!--   Basic Plugin Info     -->
+    <!-- ======================= -->
     <id>com.github.yeoli.intellijplaformplugintemplatetest</id>
-    <name>goodPlugin</name>
-    <vendor email="uio6699@naver.com">yeo-li</vendor>
+    <name>DevLog</name>
+    <vendor email="uio6699@naver.com" url="https://github.com/yeoli">yeo-li</vendor>
+
+    <!-- ======================= -->
+    <!--     Description (HTML)  -->
+    <!-- ======================= -->
     <description><![CDATA[
-Provides support for My Framework.
-The support includes:
-<ul>
-  <li>code completion</li>
-  <li>references</li>
-</ul>
-For more information visit the
-<a href="https://example.com">project site</a>.
-]]></description>
+        <h2>DevLog — Lightweight Developer Retrospective & Timeline Tool</h2>
+        <p>DevLog helps developers quickly record ideas, decisions, and implementation notes directly inside IntelliJ.</p>
+        <ul>
+            <li>Fast popup note input</li>
+            <li>Daily timeline categorization</li>
+            <li>Clean & minimal UI optimized for dark themes</li>
+        </ul>
+        <p>Perfect for capturing development flow without leaving the IDE.</p>
+    ]]></description>
+
+    <!-- ======================= -->
+    <!--     Dependencies        -->
+    <!-- ======================= -->
     <depends>com.intellij.modules.platform</depends>
     <depends>Git4Idea</depends>
 
     <resource-bundle>messages.MyBundle</resource-bundle>
 
+    <!-- ======================= -->
+    <!--        Extensions       -->
+    <!-- ======================= -->
     <extensions defaultExtensionNs="com.intellij">
-        <toolWindow factoryClass="com.github.yeoli.intellijplaformplugintemplatetest.toolWindow.MyToolWindowFactory" id="DevLog"/>
-        <postStartupActivity implementation="com.github.yeoli.intellijplaformplugintemplatetest.startup.MyProjectActivity" />
-        <notificationGroup id="YeoliRetrospectNotifications" displayType="BALLOON" isLogByDefault="true"/>
 
+        <!-- DevLog Tool Window -->
+        <toolWindow
+                id="DevLog"
+                factoryClass="com.github.yeoli.intellijplaformplugintemplatetest.toolWindow.MyToolWindowFactory"
+                anchor="right"
+                />
+
+        <!-- Startup Activity -->
+        <postStartupActivity
+                implementation="com.github.yeoli.intellijplaformplugintemplatetest.startup.MyProjectActivity"/>
+
+        <!-- Notification Group -->
+        <notificationGroup id="DevLogNotifications"
+                           displayType="BALLOON"
+                           isLogByDefault="true"/>
     </extensions>
 
+    <!-- ======================= -->
+    <!--         Actions         -->
+    <!-- ======================= -->
     <actions>
-        <action id="Yeoli.OpenRetrospectInputAction"
+        <!-- Quick Input Popup -->
+        <action id="DevLog.OpenInput"
                 class="com.github.yeoli.intellijplaformplugintemplatetest.actions.OpenRetrospectInputAction"
                 text="Open DevLog Input"
-                description="Open quick DevLog note dialog">
+                description="Open the DevLog quick note dialog">
+
             <keyboard-shortcut keymap="$default" first-keystroke="control alt R"/>
         </action>
     </actions>
