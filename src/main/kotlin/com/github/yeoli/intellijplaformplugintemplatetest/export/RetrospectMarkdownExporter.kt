@@ -1,49 +1,35 @@
 package com.github.yeoli.intellijplaformplugintemplatetest.export
 
-import com.github.yeoli.intellijplaformplugintemplatetest.export.model.RetrospectJournal
 import com.github.yeoli.intellijplaformplugintemplatetest.export.model.RetrospectNote
-import com.github.yeoli.intellijplaformplugintemplatetest.export.model.TimelineEntry
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 class RetrospectMarkdownExporter(
     private val projectName: String,
     private val exportedAt: Instant,
-    private val notes: List<RetrospectNote>,
-    private val journal: RetrospectJournal,
-    private val timelineSummary: List<TimelineEntry>
+    private val notes: List<RetrospectNote>
 ) {
 
     private val dateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME.withZone(ZoneId.systemDefault())
 
     fun build(): String {
         val builder = StringBuilder()
-        builder.appendLine("# DevLog Export")
-        builder.appendLine("- Project: $projectName")
-        builder.appendLine("- Exported At: ${dateTimeFormatter.format(exportedAt)}")
-        builder.appendLine("- Log Count: ${notes.size}")
-        builder.appendLine()
 
         val sortedNotes = notes.sortedBy { it.timestamp }
         val noteNumberMap = sortedNotes.withIndex().associate { it.value.id to it.index + 1 }
-        sortedNotes.forEachIndexed { index, note ->
-            appendNote(builder, note, index + 1, noteNumberMap)
-            builder.appendLine()
-        }
-
-        builder.appendLine("# DevLog Timeline Summary")
-        if (timelineSummary.isEmpty()) {
-            builder.appendLine("- No qualifying log entries.")
+        builder.appendLine("선택한 DevLog 로그")
+        builder.appendLine()
+        if (sortedNotes.isEmpty()) {
+            builder.appendLine("로그가 선택되지 않았습니다.")
         } else {
-            timelineSummary.forEach {
-                builder.appendLine("- ${it.timeLabel} — ${it.taskLabel}")
+            sortedNotes.forEachIndexed { index, note ->
+                appendNote(builder, note, index + 1, noteNumberMap)
+                builder.appendLine()
             }
         }
-        builder.appendLine()
 
-        appendJournal(builder)
+        appendSummary(builder)
 
         return builder.toString().trimEnd()
     }
@@ -54,102 +40,45 @@ class RetrospectMarkdownExporter(
         number: Int,
         noteNumberMap: Map<String, Int>
     ) {
-        builder.appendLine("## Log $number — ${note.timestampRaw}")
-        builder.appendLine("<a id=\"note-${note.id}\"></a>")
-        builder.appendLine("**Comment:** ${note.comment.ifBlank { "_(empty)_" }}  ")
-        builder.appendLine("**Commit:** `${note.commitHash ?: "N/A"}`  ")
-        val fileDisplay = if (note.filePath.isBlank()) "_General Log_" else "`${note.filePath}`"
-        builder.appendLine("**File:** $fileDisplay  ")
-        val visible = note.visibleLines?.let { "${it.first}-${it.last}" } ?: "N/A"
-        builder.appendLine("**Visible Lines:** $visible  ")
-        builder.appendLine("**Linked To:** ${formatLinkedTo(note, noteNumberMap)}  ")
-        builder.appendLine("**Linked From:** ${formatLinkedFrom(note, noteNumberMap)}  ")
+        builder.appendLine("로그 $number — ${note.timestampRaw}")
+        builder.appendLine("댓글: ${note.comment.ifBlank { "입력된 내용이 없습니다." }}")
+        builder.appendLine("커밋: ${note.commitHash ?: "정보 없음"}")
+        val fileDisplay = if (note.filePath.isBlank()) "일반 로그" else note.filePath
+        builder.appendLine("파일: $fileDisplay")
+        val visible = note.visibleLines?.let { "${it.first}-${it.last}" } ?: "정보 없음"
+        builder.appendLine("표시된 줄: $visible")
+        builder.appendLine("연결 대상: ${formatLinkedTo(note, noteNumberMap)}")
+        builder.appendLine("연결 원본: ${formatLinkedFrom(note, noteNumberMap)}")
         builder.appendLine()
-        builder.appendLine("### Code Snippet")
-        val language = languageHint(note.filePath)
-        builder.appendLine("```$language")
-        builder.appendLine(note.snippet ?: "// No snippet captured.")
-        builder.appendLine("```")
+        builder.appendLine("코드 스니펫:")
+        builder.appendLine(note.snippet?.takeIf { it.isNotBlank() } ?: "// 스니펫이 비어 있습니다.")
         builder.appendLine()
-        builder.appendLine("_Full snapshot export has been intentionally skipped to reduce noise._")
+        builder.appendLine("전체 스냅샷은 노이즈를 줄이기 위해 생략했습니다.")
         note.diffExcerpt?.takeIf { it.isNotBlank() }?.let {
             builder.appendLine()
-            builder.appendLine("<details>")
-            builder.appendLine("<summary>Diff Excerpt</summary>")
-            builder.appendLine()
-            builder.appendLine("```diff")
+            builder.appendLine("Diff 발췌:")
             builder.appendLine(it)
-            builder.appendLine("```")
             builder.appendLine()
-            builder.appendLine("</details>")
         }
     }
 
     private fun formatLinkedTo(note: RetrospectNote, noteNumberMap: Map<String, Int>): String {
-        val targetId = note.linkTargetId ?: return "None"
-        val label = noteNumberMap[targetId]?.let { "Note $it" } ?: targetId
-        return if (noteNumberMap.containsKey(targetId)) "[${label}](#note-$targetId)" else targetId
+        val targetId = note.linkTargetId ?: return "없음"
+        val label = noteNumberMap[targetId]?.let { "로그 $it" } ?: targetId
+        return label
     }
 
     private fun formatLinkedFrom(note: RetrospectNote, noteNumberMap: Map<String, Int>): String {
-        if (note.linkedFrom.isEmpty()) return "None"
+        if (note.linkedFrom.isEmpty()) return "없음"
         return note.linkedFrom.joinToString(", ") { sourceId ->
-            val label = noteNumberMap[sourceId]?.let { "Note $it" } ?: sourceId
-            if (noteNumberMap.containsKey(sourceId)) "[${label}](#note-$sourceId)" else sourceId
+            noteNumberMap[sourceId]?.let { "로그 $it" } ?: sourceId
         }
     }
 
-    private fun appendJournal(builder: StringBuilder) {
-        builder.appendLine("# Today's Goal")
-        builder.appendLine(journal.goal.ifBlank { "Stabilize core features and record actionable notes." })
-        builder.appendLine()
-
-        builder.appendLine("# Main Work")
-        if (journal.mainWork.isEmpty()) {
-            builder.appendLine("- No grouped work items detected.")
-        } else {
-            journal.mainWork.forEach { builder.appendLine("- $it") }
-        }
-        builder.appendLine()
-
-        builder.appendLine("# Problems & Insights")
-        if (journal.problemsAndInsights.isEmpty()) {
-            builder.appendLine("- No significant problems or insights recorded.")
-        } else {
-            journal.problemsAndInsights.forEach { builder.appendLine("- $it") }
-        }
-        builder.appendLine()
-
-        builder.appendLine("# Learnings")
-        if (journal.learnings.isEmpty()) {
-            builder.appendLine("- Document learnings in comments to capture them here.")
-        } else {
-            journal.learnings.forEach { builder.appendLine("- $it") }
-        }
-        builder.appendLine()
-
-        builder.appendLine("# Next Steps")
-        if (journal.nextSteps.isEmpty()) {
-            builder.appendLine("- No explicit next steps derived.")
-        } else {
-            journal.nextSteps.forEach { builder.appendLine("- $it") }
-        }
-        builder.appendLine()
-
-        builder.appendLine("# General Reflection")
-        builder.appendLine(journal.reflection.ifBlank { "Logs were sparse, but the pipeline executed successfully." })
-    }
-
-    private fun languageHint(filePath: String): String {
-        val ext = filePath.substringAfterLast('.', "").lowercase(Locale.US)
-        return when (ext) {
-            "kt", "kts" -> "kotlin"
-            "java" -> "java"
-            "xml" -> "xml"
-            "js" -> "javascript"
-            "ts" -> "typescript"
-            "py" -> "python"
-            else -> ""
-        }
+    private fun appendSummary(builder: StringBuilder) {
+        builder.appendLine("요약 정보")
+        builder.appendLine("프로젝트: $projectName")
+        builder.appendLine("내보낸 시각: ${dateTimeFormatter.format(exportedAt)}")
+        builder.appendLine("로그 개수: ${notes.size}")
     }
 }

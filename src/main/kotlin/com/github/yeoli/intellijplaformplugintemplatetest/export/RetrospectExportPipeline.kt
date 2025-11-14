@@ -1,8 +1,6 @@
 package com.github.yeoli.intellijplaformplugintemplatetest.export
 
-import com.github.yeoli.intellijplaformplugintemplatetest.export.model.RetrospectJournal
 import com.github.yeoli.intellijplaformplugintemplatetest.export.model.RetrospectNote
-import com.github.yeoli.intellijplaformplugintemplatetest.export.model.TimelineEntry
 import com.github.yeoli.intellijplaformplugintemplatetest.services.RetrospectRecord
 import com.github.yeoli.intellijplaformplugintemplatetest.services.RetrospectStorageService
 import com.intellij.openapi.project.Project
@@ -28,24 +26,18 @@ class RetrospectExportPipeline(
         val targetRecords = recordsOverride ?: state.records
         val notes = RetrospectNotePreprocessor.prepare(targetRecords)
         val enrichedNotes = applyLinkContext(notes)
-        val timeline = RetrospectTimelineSummarizer.summarize(enrichedNotes)
-        val journal = RetrospectJournalGenerator.generate(enrichedNotes)
-        return buildPayloadInternal(enrichedNotes, journal, timeline, exportedAt)
+        return buildPayloadInternal(enrichedNotes, exportedAt)
     }
 
     private fun buildPayloadInternal(
         notes: List<RetrospectNote>,
-        journal: RetrospectJournal,
-        timeline: List<TimelineEntry>,
         exportedAt: Instant
     ): ExportPayload {
         val projectName = project.name
         val exporter = RetrospectMarkdownExporter(
             projectName = projectName,
             exportedAt = exportedAt,
-            notes = notes,
-            journal = journal,
-            timelineSummary = timeline
+            notes = notes
         )
         return ExportPayload(
             content = exporter.build(),
