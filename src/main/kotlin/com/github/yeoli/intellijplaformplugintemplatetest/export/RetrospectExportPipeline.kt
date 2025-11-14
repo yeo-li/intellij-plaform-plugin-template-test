@@ -40,17 +40,17 @@ class RetrospectExportPipeline(
         exportedAt: Instant
     ): ExportPayload {
         val projectName = project.name
-        val exporter = RetrospectJsonExporter(
+        val exporter = RetrospectMarkdownExporter(
             projectName = projectName,
             exportedAt = exportedAt,
             notes = notes,
             journal = journal,
-            timeline = timeline
+            timelineSummary = timeline
         )
         return ExportPayload(
             content = exporter.build(),
-            fileExtension = "json",
-            defaultFileName = "retrospective-${timestampSuffix(exportedAt)}.json"
+            fileExtension = "txt",
+            defaultFileName = "devlog-log-${timestampSuffix(exportedAt)}.txt"
         )
     }
 

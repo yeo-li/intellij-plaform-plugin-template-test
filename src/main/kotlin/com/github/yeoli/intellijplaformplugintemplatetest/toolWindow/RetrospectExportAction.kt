@@ -19,15 +19,22 @@ import javax.swing.Icon
 class RetrospectExportAction(
     private val project: Project,
     private val recordsProvider: (() -> List<RetrospectRecord>)? = null,
-    actionText: String = "Download JSON",
-    actionDescription: String = "Download retrospective notes as JSON",
+    actionText: String = "Download DevLog Logs",
+    actionDescription: String = "Download DevLog entries as Markdown text",
     icon: Icon = AllIcons.Actions.Download
 ) : DumbAwareAction(actionText, actionDescription, icon) {
 
+    private var forceDisabled = false
+
+    fun setForceDisabled(disabled: Boolean) {
+        forceDisabled = disabled
+    }
+
     override fun actionPerformed(e: AnActionEvent) {
+        if (forceDisabled) return
         val recordsOverride = recordsProvider?.invoke()
         if (recordsProvider != null && (recordsOverride == null || recordsOverride.isEmpty())) {
-            notify("No notes selected to export.", NotificationType.WARNING)
+            notify("No DevLog entries selected to export.", NotificationType.WARNING)
             return
         }
         val pipeline = RetrospectExportPipeline(project)
@@ -36,22 +43,22 @@ class RetrospectExportAction(
         CopyPasteManager.getInstance().setContents(StringSelection(payload.content))
 
         val descriptor = FileSaverDescriptor(
-            "Download Retrospective JSON",
-            "Choose where to save the retrospective export.",
+            "Save DevLog Export",
+            "Choose where to save the DevLog log export.",
             payload.fileExtension
         )
         val dialog = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
         val wrapper = dialog.save(null as VirtualFile?, payload.defaultFileName)
 
         if (wrapper == null) {
-            notify("Download cancelled. JSON remains copied to clipboard.", NotificationType.WARNING)
+            notify("Export cancelled. Markdown remains copied to clipboard.", NotificationType.WARNING)
             return
         }
 
         try {
             FileUtil.writeToFile(wrapper.file, payload.content)
             wrapper.virtualFile?.refresh(false, false)
-            notify("Saved retrospective JSON to ${wrapper.file.path} and copied to clipboard.")
+            notify("Saved DevLog log to ${wrapper.file.path} and copied it to the clipboard.")
         } catch (ex: Exception) {
             notify("Failed to save file: ${ex.message}", NotificationType.ERROR)
         }
@@ -59,6 +66,10 @@ class RetrospectExportAction(
 
     override fun update(e: AnActionEvent) {
         super.update(e)
+        if (forceDisabled) {
+            e.presentation.isEnabled = false
+            return
+        }
         if (recordsProvider != null) {
             e.presentation.isEnabled = recordsProvider.invoke().isNotEmpty()
         }
@@ -67,7 +78,7 @@ class RetrospectExportAction(
     private fun notify(message: String, type: NotificationType = NotificationType.INFORMATION) {
         NotificationGroupManager.getInstance()
             .getNotificationGroup(NOTIFICATION_GROUP_ID)
-            ?.createNotification("Retrospective Export", message, type)
+            ?.createNotification("DevLog Export", message, type)
             ?.notify(project)
     }
 

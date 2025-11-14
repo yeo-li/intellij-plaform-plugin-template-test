@@ -8,6 +8,7 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -26,6 +27,7 @@ import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Key
 import com.intellij.openapi.wm.StatusBar
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.DocumentAdapter
@@ -41,13 +43,21 @@ import java.awt.CardLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.GraphicsEnvironment
 import java.awt.Point
+import java.awt.Toolkit
+import java.awt.event.ActionEvent
+import java.awt.event.KeyAdapter
+import java.awt.event.KeyEvent
 import java.awt.datatransfer.StringSelection
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import javax.swing.AbstractAction
 import javax.swing.JButton
 import javax.swing.JComponent
+import javax.swing.KeyStroke
+import javax.swing.text.JTextComponent
 
 internal class RetrospectPanel(
     private val project: Project,
@@ -77,18 +87,19 @@ internal class RetrospectPanel(
         background = palette.editorBg
     }
     private val viewToggleAction = SharedNotesToggleAction()
-    private val selectAllAction = SelectAllAction(::selectAllRecords)
-    private val clearSelectionAction = ClearSelectionAction(::clearSelection)
+    private val selectionToggleAction = ToggleSelectionAction(::selectAllRecords, ::clearSelection)
     private val exportSelectedAction = RetrospectExportAction(
         project = project,
         recordsProvider = ::getSelectedRecords,
-        actionText = "Export Selected",
-        actionDescription = "Export only checked retrospectives",
+        actionText = "Export Selected Logs",
+        actionDescription = "Export checked DevLog entries as Markdown text",
         icon = AllIcons.ToolbarDecorator.Export
     )
     private val deleteSelectedAction = DeleteSelectedAction(project, ::getSelectedRecords, ::deleteSelectedRecords)
     private var currentCard: String? = null
     private var pendingLinkRecord: RetrospectRecord? = null
+    private var totalRecordCount: Int = 0
+    private var navigationToolbar: ActionToolbar? = null
 
     val component: JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
         background = palette.editorBg
@@ -114,7 +125,9 @@ internal class RetrospectPanel(
 
     private fun refreshRecords() {
         val records = storage.getRecords()
+        totalRecordCount = records.size
         timeline.render(records)
+        refreshToolbarActions()
     }
 
     private fun createMainView(): JComponent {
@@ -136,8 +149,7 @@ internal class RetrospectPanel(
     private fun createNavigationBar(): JComponent {
         val group = DefaultActionGroup().apply {
             add(viewToggleAction)
-            add(selectAllAction)
-            add(clearSelectionAction)
+            add(selectionToggleAction)
             add(exportSelectedAction)
             add(deleteSelectedAction)
         }
@@ -146,15 +158,21 @@ internal class RetrospectPanel(
             .apply {
                 targetComponent = null
                 component.background = palette.editorBg
-                component.border = JBUI.Borders.empty(6, 12, 4, 12)
+                component.border = JBUI.Borders.empty()
             }
-        return toolbar.component
+        navigationToolbar = toolbar
+        return JBPanel<JBPanel<*>>(BorderLayout()).apply {
+            background = palette.editorBg
+            border = JBUI.Borders.empty(6, 12, 4, 12)
+            add(toolbar.component, BorderLayout.CENTER)
+        }
     }
 
     private fun switchCard(card: String) {
         if (currentCard == card) return
         currentCard = card
         cards.show(contentStack, card)
+        refreshToolbarActions()
     }
 
     private fun loadSharedNotes() {
@@ -169,7 +187,7 @@ internal class RetrospectPanel(
         }
         val editor = FileEditorManager.getInstance(project).selectedTextEditor
         val draft = editor?.takeIf { it.selectionModel.hasSelection() }?.let { createDraft(it) }
-        val record = draft?.toRecord(body) ?: createGeneralNoteRecord(editor, body)
+        val record = draft?.toRecord(body) ?: createGeneralLogRecord(editor, body)
         val linkId = pendingLinkRecord?.id
         val enrichedRecord = record.copy(linkTargetId = linkId ?: record.linkTargetId)
         storage.addRecord(enrichedRecord)
@@ -187,6 +205,7 @@ internal class RetrospectPanel(
     private fun handleSelectionChanged(ids: Set<String>) {
         selectedRecordIds.clear()
         selectedRecordIds.addAll(ids)
+        refreshToolbarActions()
     }
 
     private fun getSelectedRecords(): List<RetrospectRecord> {
@@ -200,6 +219,7 @@ internal class RetrospectPanel(
         val ids = records.map { it.id }.toSet()
         storage.removeRecordsByIds(ids)
         selectedRecordIds.removeAll(ids)
+        refreshToolbarActions()
     }
 
     private fun selectAllRecords() {
@@ -208,6 +228,15 @@ internal class RetrospectPanel(
 
     private fun clearSelection() {
         timeline.clearSelection()
+    }
+
+    private fun refreshToolbarActions() {
+        val timelineActive = currentCard != SHARED_NOTES_CARD
+        selectionToggleAction.setControlsEnabled(timelineActive)
+        selectionToggleAction.updateState(totalRecordCount, selectedRecordIds.size)
+        exportSelectedAction.setForceDisabled(!timelineActive)
+        deleteSelectedAction.setForceDisabled(!timelineActive)
+        navigationToolbar?.updateActionsImmediately()
     }
 
     private fun openEditDialog(record: RetrospectRecord, index: Int) {
@@ -240,8 +269,8 @@ internal class RetrospectPanel(
     private fun deleteRecord(index: Int, record: RetrospectRecord) {
         val confirm = Messages.showYesNoDialog(
             project,
-            "Delete retrospective created at ${record.timestamp}?",
-            "Delete Retrospective",
+            "Delete DevLog entry captured at ${record.timestamp}?",
+            "Delete Log Entry",
             Messages.getQuestionIcon()
         )
         if (confirm == Messages.YES) {
@@ -261,13 +290,13 @@ internal class RetrospectPanel(
 
     private fun copyLinkToClipboard(link: String) {
         CopyPasteManager.getInstance().setContents(StringSelection(link))
-        StatusBar.Info.set("Copied retrospective link $link", project)
+        StatusBar.Info.set("Copied DevLog link $link", project)
     }
 
     private fun buildLink(record: RetrospectRecord) = "retrospect://${record.id}"
 
 private inner class SharedNotesToggleAction :
-    ToggleAction("Timeline", "Toggle Timeline / Shared Notes", AllIcons.General.History) {
+    ToggleAction("Timeline", "Toggle Timeline / Notes", AllIcons.General.History) {
 
     override fun isSelected(e: com.intellij.openapi.actionSystem.AnActionEvent): Boolean =
         currentCard == SHARED_NOTES_CARD
@@ -285,8 +314,8 @@ private inner class SharedNotesToggleAction :
             e.presentation.description = "Convert view to Timeline"
             e.presentation.icon = AllIcons.General.History
         } else {
-            e.presentation.text = "Show Shared Notes"
-            e.presentation.description = "Convert view to Shared Notes"
+            e.presentation.text = "Show Notes"
+            e.presentation.description = "Convert view to Notes"
             e.presentation.icon = AllIcons.Toolwindows.Documentation
         }
     }
@@ -302,7 +331,7 @@ private inner class SharedNotesToggleAction :
             ?: run {
                 Messages.showWarningDialog(
                     project,
-                    "File must be saved before capturing a retrospective.",
+                    "File must be saved before capturing a DevLog entry.",
                     "Unable To Capture"
                 )
                 return null
@@ -323,7 +352,7 @@ private inner class SharedNotesToggleAction :
         )
     }
 
-    private fun createGeneralNoteRecord(editor: Editor?, comment: String): RetrospectRecord {
+    private fun createGeneralLogRecord(editor: Editor?, comment: String): RetrospectRecord {
         val now = LocalDateTime.now().toString()
         val filePath = editor?.virtualFile?.path ?: ""
         return RetrospectRecord(
@@ -342,15 +371,28 @@ private inner class SharedNotesToggleAction :
     }
 
     private fun openSnapshotInEditor(record: RetrospectRecord) {
+        val fileManager = FileEditorManager.getInstance(project)
+        val existingSnapshot = fileManager.openFiles.firstOrNull {
+            it.getUserData(SNAPSHOT_FILE_KEY) == record.id
+        }
+        if (existingSnapshot != null) {
+            fileManager.openFile(existingSnapshot, true)
+            return
+        }
         if (record.fullCodeSnapshot.isBlank()) {
             StatusBar.Info.set("This entry does not have a captured snapshot.", project)
             return
         }
-        val extension = record.filePath.substringAfterLast('.', "txt")
-        val sanitizedTimestamp = record.timestamp.replace(Regex("[^0-9A-Za-z_-]"), "_")
-        val fileName = "retrospect_$sanitizedTimestamp.$extension"
+        val baseNameRaw = record.filePath.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "GeneralLog.txt"
+        val sanitizedBaseName = baseNameRaw.replace(Regex("[^0-9A-Za-z._-]"), "_")
+        val extension = sanitizedBaseName.substringAfterLast('.', "txt")
+        val fileName = if (sanitizedBaseName.contains('.')) {
+            "DevLog_${sanitizedBaseName}"
+        } else {
+            "DevLog_${sanitizedBaseName}.$extension"
+        }
         val header = buildString {
-            appendLine("// Retrospective captured ${record.timestamp}")
+            appendLine("// DevLog entry captured ${record.timestamp}")
             appendLine("// Commit: ${record.commitHash ?: "N/A"}")
             appendLine("// File: ${record.filePath}")
             appendLine("// Comment: ${record.comment.replace("\n", " ")}")
@@ -362,6 +404,7 @@ private inner class SharedNotesToggleAction :
 
         val virtualFile = LightVirtualFile(fileName, content).apply {
             isWritable = false
+            putUserData(SNAPSHOT_FILE_KEY, record.id)
         }
 
         val descriptor = OpenFileDescriptor(
@@ -370,7 +413,7 @@ private inner class SharedNotesToggleAction :
             (headerLength + record.caretOffset).coerceIn(0, content.length)
         )
 
-        val editor = FileEditorManager.getInstance(project).openTextEditor(descriptor, true) ?: return
+        val editor = fileManager.openTextEditor(descriptor, true) ?: return
         val docLength = editor.document.textLength
         val selectionStart = (headerLength + record.selectionStart).coerceIn(0, docLength)
         val selectionEnd = (headerLength + record.selectionEnd).coerceIn(0, docLength)
@@ -408,6 +451,7 @@ private inner class SharedNotesToggleAction :
     companion object {
         private const val RETROSPECTS_CARD = "retrospects"
         private const val SHARED_NOTES_CARD = "shared_notes"
+        private val SNAPSHOT_FILE_KEY = Key.create<String>("YEOLI_RETROSPECT_SNAPSHOT_ID")
     }
 
     private data class RecordDraft(
@@ -462,12 +506,12 @@ private class RetrospectComposer(
         foreground = palette.editorFg
         caretColor = palette.editorFg
         font = font.deriveFont(14f)
-        emptyText.text = "Write comment..."
+        emptyText.text = "Write log entry..."
     }
-    private val statusLabel = JBLabel(DEFAULT_STATUS).apply {
+    private val statusLabel = JBLabel().apply {
         foreground = JBColor.gray
     }
-    private val saveButton = JButton("Save Retrospect").apply {
+    private val saveButton = JButton("Save Log").apply {
         isEnabled = false
         background = palette.editorBg
         foreground = palette.editorFg
@@ -487,11 +531,14 @@ private class RetrospectComposer(
             override fun textChanged(e: javax.swing.event.DocumentEvent) {
                 val hasText = descriptionArea.text.isNotBlank()
                 saveButton.isEnabled = hasText
-                if (!hasText) {
-                    statusLabel.text = DEFAULT_STATUS
-                }
+                statusLabel.text = if (hasText) "Unsaved changes" else ""
             }
         })
+        registerSaveShortcut(descriptionArea) {
+            if (saveButton.isEnabled) {
+                saveButton.doClick()
+            }
+        }
     }
 
     private fun createControls(): JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
@@ -516,12 +563,9 @@ private class RetrospectComposer(
     }
 
     fun showEmptyBodyMessage() {
-        statusLabel.text = "Please enter a note."
+        statusLabel.text = "Please enter a log entry."
     }
 
-    companion object {
-        private const val DEFAULT_STATUS = "Write a note or select code to capture."
-    }
 }
 
 private class SharedNotesPanel(
@@ -549,7 +593,7 @@ private class SharedNotesPanel(
         background = palette.editorBg
         foreground = palette.editorFg
         border = JBUI.Borders.empty(12, 0, 0, 0)
-        val header = JBLabel("Shared Notes").apply {
+        val header = JBLabel("Notes").apply {
             border = JBUI.Borders.empty(0, 12, 8, 12)
         }
         val scrollPane = JBScrollPane(notesArea).apply {
@@ -570,6 +614,11 @@ private class SharedNotesPanel(
                 statusLabel.text = "Unsaved changes"
             }
         })
+        registerSaveShortcut(notesArea) {
+            if (saveButton.isEnabled) {
+                saveButton.doClick()
+            }
+        }
     }
 
     private fun createControls(): JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
@@ -620,7 +669,7 @@ private class LinkContextPanel(
     }
 
     fun show(record: RetrospectRecord) {
-        val title = record.filePath.substringAfterLast('/').ifBlank { "General Note" }
+        val title = record.filePath.substringAfterLast('/').ifBlank { "General Log" }
         titleLabel.text = "Linking to: $title · ${record.id.take(8)}"
         component.isVisible = true
     }
@@ -631,25 +680,62 @@ private class LinkContextPanel(
     }
 }
 
+private fun registerSaveShortcut(component: JComponent, action: () -> Unit) {
+    if (GraphicsEnvironment.isHeadless()) return
+    val shortcutMask = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
+    val actionKey = "devlog.saveShortcut.${component.hashCode()}"
+    val keyStrokes = listOf(
+        KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, shortcutMask),
+        KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, shortcutMask or KeyEvent.SHIFT_DOWN_MASK)
+    )
+    keyStrokes.forEach { keyStroke ->
+        component.getInputMap(JComponent.WHEN_FOCUSED).put(keyStroke, actionKey)
+        component.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(keyStroke, actionKey)
+    }
+    component.actionMap.put(actionKey, object : AbstractAction() {
+        override fun actionPerformed(e: ActionEvent?) {
+            action()
+        }
+    })
+    if (component is JTextComponent) {
+        component.addKeyListener(object : KeyAdapter() {
+            override fun keyPressed(e: KeyEvent) {
+                val metaCombo = e.isMetaDown || e.isControlDown
+                if (metaCombo && e.keyCode == KeyEvent.VK_ENTER) {
+                    e.consume()
+                    action()
+                }
+            }
+        })
+    }
+}
+
 private class DeleteSelectedAction(
     private val project: Project,
     private val selectionProvider: () -> List<RetrospectRecord>,
     private val onDelete: (List<RetrospectRecord>) -> Unit
-) : DumbAwareAction("Delete Selected", "Delete all checked retrospectives", AllIcons.General.Remove) {
+) : DumbAwareAction("Delete Selected Logs", "Delete all checked DevLog entries", AllIcons.Actions.GC) {
+
+    private var forceDisabled = false
+
+    fun setForceDisabled(disabled: Boolean) {
+        forceDisabled = disabled
+    }
 
     override fun actionPerformed(e: AnActionEvent) {
+        if (forceDisabled) return
         val selected = selectionProvider()
         if (selected.isEmpty()) {
             NotificationGroupManager.getInstance()
                 .getNotificationGroup("YeoliRetrospectNotifications")
-                ?.createNotification("Delete Selected", "No retrospectives are selected.", NotificationType.WARNING)
+                ?.createNotification("Delete Selected Logs", "No DevLog entries are selected.", NotificationType.WARNING)
                 ?.notify(project)
             return
         }
         val confirmed = Messages.showYesNoDialog(
             project,
-            "Delete ${selected.size} selected retrospectives?",
-            "Delete Selected",
+            "Delete ${selected.size} selected DevLog entries?",
+            "Delete Selected Logs",
             Messages.getQuestionIcon()
         )
         if (confirmed == Messages.YES) {
@@ -659,18 +745,50 @@ private class DeleteSelectedAction(
 
     override fun update(e: AnActionEvent) {
         super.update(e)
-        e.presentation.isEnabled = selectionProvider().isNotEmpty()
+        e.presentation.isEnabled = !forceDisabled && selectionProvider().isNotEmpty()
     }
 }
 
-private class SelectAllAction(
-    private val onSelectAll: () -> Unit
-) : DumbAwareAction("Select All", "Select every retrospective entry", AllIcons.Actions.Selectall) {
-    override fun actionPerformed(e: AnActionEvent) = onSelectAll()
-}
+private class ToggleSelectionAction(
+    private val onSelectAll: () -> Unit,
+    private val onClearSelection: () -> Unit
+) : DumbAwareAction("Select All Logs", "Select every DevLog entry", AllIcons.Actions.Selectall) {
 
-private class ClearSelectionAction(
-    private val onClear: () -> Unit
-) : DumbAwareAction("Clear Selection", "Clear all retrospective selections", AllIcons.Actions.Unselectall) {
-    override fun actionPerformed(e: AnActionEvent) = onClear()
+    private var totalItems: Int = 0
+    private var selectedItems: Int = 0
+    private var controlsEnabled: Boolean = true
+
+    fun updateState(total: Int, selected: Int) {
+        totalItems = total
+        selectedItems = selected
+    }
+
+    fun setControlsEnabled(enabled: Boolean) {
+        controlsEnabled = enabled
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        if (!controlsEnabled || totalItems == 0) return
+        if (selectedItems == totalItems) {
+            onClearSelection()
+        } else {
+            onSelectAll()
+        }
+    }
+
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        val hasRecords = totalItems > 0
+        val allSelected = hasRecords && selectedItems == totalItems
+        e.presentation.isEnabled = controlsEnabled && hasRecords
+        if (allSelected) {
+            e.presentation.text = "Clear Selection"
+            e.presentation.description = "Clear all DevLog selections"
+            e.presentation.icon = AllIcons.Actions.Unselectall
+        } else {
+            e.presentation.text = "Select All"
+            e.presentation.description = "Select every DevLog entry"
+            e.presentation.icon = AllIcons.Actions.Selectall
+        }
+    }
 }

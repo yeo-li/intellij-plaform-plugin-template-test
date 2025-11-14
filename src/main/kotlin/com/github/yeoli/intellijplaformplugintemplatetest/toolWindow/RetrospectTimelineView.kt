@@ -76,7 +76,7 @@ class RetrospectTimelineView(
         selectedRecordIds.retainAll(existingIds)
 
         if (records.isEmpty()) {
-            val placeholder = JBLabel("No retrospectives recorded yet.").apply {
+            val placeholder = JBLabel("No DevLog entries recorded yet.").apply {
                 border = JBUI.Borders.empty(32)
                 horizontalAlignment = JBLabel.CENTER
                 foreground = JBColor.gray
@@ -217,7 +217,7 @@ class RetrospectTimelineView(
                 isOpaque = false
             }
 
-            val title = record.filePath.substringAfterLast('/').ifBlank { "General Note" }
+            val title = record.filePath.substringAfterLast('/').ifBlank { "General Log" }
             val timePanel = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
                 isOpaque = false
             }
@@ -305,15 +305,6 @@ class RetrospectTimelineView(
                     interactions.onEdit(record, recordIndex)
                 }
             })
-            add(JMenuItem("Copy Link").apply {
-                addActionListener { interactions.onCopyLink(record) }
-            })
-            add(JMenuItem("Link To This Comment").apply {
-                addActionListener {
-                    selectRow(recordIndex, ensureVisible = true)
-                    interactions.onLinkTo(record)
-                }
-            })
             add(JMenuItem("Delete").apply {
                 addActionListener { interactions.onDelete(recordIndex, record) }
             })
@@ -347,8 +338,26 @@ class RetrospectTimelineView(
         private fun propagateClicks(component: JComponent) {
             component.addMouseListener(object : MouseAdapter() {
                 override fun mouseClicked(e: MouseEvent) {
-                    if (SwingUtilities.isLeftMouseButton(e)) {
-                        this@ListRow.dispatchEvent(SwingUtilities.convertMouseEvent(component, e, this@ListRow))
+                    when {
+                        SwingUtilities.isLeftMouseButton(e) -> {
+                            this@ListRow.dispatchEvent(SwingUtilities.convertMouseEvent(component, e, this@ListRow))
+                        }
+
+                        SwingUtilities.isRightMouseButton(e) -> {
+                            selectRow(recordIndex)
+                            showPopup(e)
+                        }
+                    }
+                }
+
+                override fun mousePressed(e: MouseEvent) = showPopup(e)
+
+                override fun mouseReleased(e: MouseEvent) = showPopup(e)
+
+                private fun showPopup(e: MouseEvent) {
+                    if (e.isPopupTrigger) {
+                        selectRow(recordIndex)
+                        this@ListRow.componentPopupMenu?.show(e.component, e.x, e.y)
                     }
                 }
             })

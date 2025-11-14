@@ -22,12 +22,13 @@ class MyToolWindowFactory : ToolWindowFactory {
     }
 
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
+
         toolWindow.setIcon(AllIcons.Actions.Annotate)
         val panel = RetrospectPanel(project, toolWindow.disposable)
-        val content = ContentFactory.getInstance().createContent(panel.component, null, false)
-        content.isCloseable = false
+        val content = ContentFactory.getInstance().createContent(panel.component, null, false);
+
         toolWindow.contentManager.addContent(content)
-        toolWindow.component.putClientProperty(ToolWindowContentUi.HIDE_ID_LABEL, "true")
+        toolWindow.component.putClientProperty(ToolWindowContentUi.HIDE_ID_LABEL, "false")
         applyDockBorder(toolWindow)
         project.messageBus.connect(toolWindow.disposable).subscribe(
             ToolWindowManagerListener.TOPIC,

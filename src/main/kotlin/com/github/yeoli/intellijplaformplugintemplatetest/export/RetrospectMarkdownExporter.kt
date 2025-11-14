@@ -20,10 +20,10 @@ class RetrospectMarkdownExporter(
 
     fun build(): String {
         val builder = StringBuilder()
-        builder.appendLine("# Retrospective Export")
+        builder.appendLine("# DevLog Export")
         builder.appendLine("- Project: $projectName")
         builder.appendLine("- Exported At: ${dateTimeFormatter.format(exportedAt)}")
-        builder.appendLine("- Notes Count: ${notes.size}")
+        builder.appendLine("- Log Count: ${notes.size}")
         builder.appendLine()
 
         val sortedNotes = notes.sortedBy { it.timestamp }
@@ -33,9 +33,9 @@ class RetrospectMarkdownExporter(
             builder.appendLine()
         }
 
-        builder.appendLine("# Timeline Summary")
+        builder.appendLine("# DevLog Timeline Summary")
         if (timelineSummary.isEmpty()) {
-            builder.appendLine("- No qualifying notes.")
+            builder.appendLine("- No qualifying log entries.")
         } else {
             timelineSummary.forEach {
                 builder.appendLine("- ${it.timeLabel} — ${it.taskLabel}")
@@ -54,11 +54,11 @@ class RetrospectMarkdownExporter(
         number: Int,
         noteNumberMap: Map<String, Int>
     ) {
-        builder.appendLine("## Note $number — ${note.timestampRaw}")
+        builder.appendLine("## Log $number — ${note.timestampRaw}")
         builder.appendLine("<a id=\"note-${note.id}\"></a>")
         builder.appendLine("**Comment:** ${note.comment.ifBlank { "_(empty)_" }}  ")
         builder.appendLine("**Commit:** `${note.commitHash ?: "N/A"}`  ")
-        val fileDisplay = if (note.filePath.isBlank()) "_General Note_" else "`${note.filePath}`"
+        val fileDisplay = if (note.filePath.isBlank()) "_General Log_" else "`${note.filePath}`"
         builder.appendLine("**File:** $fileDisplay  ")
         val visible = note.visibleLines?.let { "${it.first}-${it.last}" } ?: "N/A"
         builder.appendLine("**Visible Lines:** $visible  ")
@@ -137,7 +137,7 @@ class RetrospectMarkdownExporter(
         builder.appendLine()
 
         builder.appendLine("# General Reflection")
-        builder.appendLine(journal.reflection.ifBlank { "Notes were sparse, but the pipeline executed successfully." })
+        builder.appendLine(journal.reflection.ifBlank { "Logs were sparse, but the pipeline executed successfully." })
     }
 
     private fun languageHint(filePath: String): String {

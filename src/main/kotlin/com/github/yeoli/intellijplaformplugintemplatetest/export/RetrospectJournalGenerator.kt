@@ -151,7 +151,7 @@ object RetrospectJournalGenerator {
 
     private fun inferTitle(note: RetrospectNote, summary: ClusterSummary): String {
         val lower = summary.attempt.lowercase(Locale.US)
-        val fileName = note.filePath.substringAfterLast('/').ifBlank { "General Note" }
+        val fileName = note.filePath.substringAfterLast('/').ifBlank { "General Log" }
         val keyword = when {
             lower.contains("refactor") -> "Refactor"
             lower.contains("fix") || lower.contains("resolve") -> "Fix"

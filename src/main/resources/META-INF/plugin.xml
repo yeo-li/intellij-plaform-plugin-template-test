@@ -19,9 +19,18 @@ For more information visit the
     <resource-bundle>messages.MyBundle</resource-bundle>
 
     <extensions defaultExtensionNs="com.intellij">
-        <toolWindow factoryClass="com.github.yeoli.intellijplaformplugintemplatetest.toolWindow.MyToolWindowFactory" id="MyToolWindow"/>
+        <toolWindow factoryClass="com.github.yeoli.intellijplaformplugintemplatetest.toolWindow.MyToolWindowFactory" id="DevLog"/>
         <postStartupActivity implementation="com.github.yeoli.intellijplaformplugintemplatetest.startup.MyProjectActivity" />
         <notificationGroup id="YeoliRetrospectNotifications" displayType="BALLOON" isLogByDefault="true"/>
 
     </extensions>
+
+    <actions>
+        <action id="Yeoli.OpenRetrospectInputAction"
+                class="com.github.yeoli.intellijplaformplugintemplatetest.actions.OpenRetrospectInputAction"
+                text="Open DevLog Input"
+                description="Open quick DevLog note dialog">
+            <keyboard-shortcut keymap="$default" first-keystroke="control alt R"/>
+        </action>
+    </actions>
 </idea-plugin>
