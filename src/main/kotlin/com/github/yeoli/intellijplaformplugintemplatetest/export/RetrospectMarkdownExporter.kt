@@ -26,6 +26,10 @@ class RetrospectMarkdownExporter(
             sortedNotes.forEachIndexed { index, note ->
                 appendNote(builder, note, index + 1, noteNumberMap)
                 builder.appendLine()
+                if (index != sortedNotes.lastIndex) {
+                    builder.appendLine(SEPARATOR)
+                    builder.appendLine()
+                }
             }
         }
 
@@ -80,5 +84,9 @@ class RetrospectMarkdownExporter(
         builder.appendLine("프로젝트: $projectName")
         builder.appendLine("내보낸 시각: ${dateTimeFormatter.format(exportedAt)}")
         builder.appendLine("로그 개수: ${notes.size}")
+    }
+
+    companion object {
+        private const val SEPARATOR = "========================================"
     }
 }
