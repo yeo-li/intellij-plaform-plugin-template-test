@@ -57,6 +57,7 @@ import javax.swing.AbstractAction
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.KeyStroke
+import javax.swing.Timer
 import javax.swing.text.JTextComponent
 
 internal class RetrospectPanel(
@@ -197,8 +198,7 @@ internal class RetrospectPanel(
     }
 
     private fun handleSharedNotesSave(rawNotes: String) {
-        val notes = rawNotes.trim()
-        storage.updateSharedNotes(notes)
+        storage.updateSharedNotes(rawNotes)
         sharedNotes.markSaved(currentTimeString())
     }
 
@@ -296,7 +296,7 @@ internal class RetrospectPanel(
     private fun buildLink(record: RetrospectRecord) = "retrospect://${record.id}"
 
 private inner class SharedNotesToggleAction :
-    ToggleAction("Timeline", "Toggle Timeline / Notes", AllIcons.General.History) {
+    ToggleAction("Memos", "Toggle Memo List / Notes", AllIcons.General.History) {
 
     override fun isSelected(e: com.intellij.openapi.actionSystem.AnActionEvent): Boolean =
         currentCard == SHARED_NOTES_CARD
@@ -310,12 +310,12 @@ private inner class SharedNotesToggleAction :
         super.update(e)
         val showingShared = currentCard == SHARED_NOTES_CARD
         if (showingShared) {
-            e.presentation.text = "Show Timeline"
-            e.presentation.description = "Convert view to Timeline"
+            e.presentation.text = "Show Memos"
+            e.presentation.description = "Switch to memo list"
             e.presentation.icon = AllIcons.General.History
         } else {
             e.presentation.text = "Show Notes"
-            e.presentation.description = "Convert view to Notes"
+            e.presentation.description = "Switch to shared notes"
             e.presentation.icon = AllIcons.Toolwindows.Documentation
         }
     }
@@ -572,6 +572,11 @@ private class SharedNotesPanel(
     private val palette: UiPalette,
     private val onRequestSave: (String) -> Unit
 ) {
+    private val autoSaveTimer = Timer(AUTO_SAVE_DELAY_MS) {
+        performAutoSave()
+    }.apply {
+        isRepeats = false
+    }
     private val notesArea = JBTextArea(6, 40).apply {
         lineWrap = true
         wrapStyleWord = true
@@ -583,10 +588,7 @@ private class SharedNotesPanel(
     private val statusLabel = JBLabel("Saved").apply {
         foreground = JBColor.gray
     }
-    private val saveButton = JButton("Save Notes").apply {
-        isEnabled = false
-        addActionListener { onRequestSave(notesArea.text) }
-    }
+    private var hasUnsavedChanges = false
     private var suppressEvent = false
 
     val component: JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
@@ -610,14 +612,13 @@ private class SharedNotesPanel(
         notesArea.document.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: javax.swing.event.DocumentEvent) {
                 if (suppressEvent) return
-                saveButton.isEnabled = true
-                statusLabel.text = "Unsaved changes"
+                hasUnsavedChanges = true
+                statusLabel.text = "Saving..."
+                scheduleAutoSave()
             }
         })
         registerSaveShortcut(notesArea) {
-            if (saveButton.isEnabled) {
-                saveButton.doClick()
-            }
+            triggerManualSave()
         }
     }
 
@@ -625,24 +626,49 @@ private class SharedNotesPanel(
         background = palette.editorBg
         border = JBUI.Borders.empty(0, 12, 12, 12)
         add(statusLabel, BorderLayout.WEST)
-        val buttonPanel = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
-            background = palette.editorBg
-            add(saveButton)
-        }
-        add(buttonPanel, BorderLayout.EAST)
     }
 
     fun setContent(value: String) {
         suppressEvent = true
         notesArea.text = value
         suppressEvent = false
-        saveButton.isEnabled = false
+        hasUnsavedChanges = false
+        cancelAutoSave()
         statusLabel.text = "Saved"
     }
 
     fun markSaved(timestamp: String) {
-        saveButton.isEnabled = false
+        cancelAutoSave()
+        hasUnsavedChanges = false
         statusLabel.text = "Saved at $timestamp"
+    }
+
+    private fun scheduleAutoSave() {
+        if (!hasUnsavedChanges) return
+        autoSaveTimer.restart()
+    }
+
+    private fun cancelAutoSave() {
+        if (autoSaveTimer.isRunning) {
+            autoSaveTimer.stop()
+        }
+    }
+
+    private fun performAutoSave() {
+        if (!hasUnsavedChanges) return
+        statusLabel.text = "Auto-saving..."
+        hasUnsavedChanges = false
+        onRequestSave(notesArea.text)
+    }
+
+    private fun triggerManualSave() {
+        if (!hasUnsavedChanges) return
+        cancelAutoSave()
+        performAutoSave()
+    }
+
+    companion object {
+        private const val AUTO_SAVE_DELAY_MS = 2000
     }
 }
 
