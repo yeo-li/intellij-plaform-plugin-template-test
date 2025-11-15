@@ -76,12 +76,18 @@ internal class RetrospectPanel(
     private val sharedNotes = SharedNotesPanel(palette, ::handleSharedNotesSave)
     private val linkContextPanel = LinkContextPanel(palette, ::clearPendingLink)
     private val selectionStatusPanel = SelectionStatusPanel(palette)
+    private val recordDetailPanel = RecordDetailPanel(
+        palette = palette,
+        onRequestSave = ::handleDetailSave,
+        onRequestBack = ::handleDetailBack
+    )
     private val selectedRecordIds = linkedSetOf<String>()
     private val timeline = RetrospectTimelineView(
         palette,
         RetrospectTimelineView.Interactions(
             onEdit = { record, index -> openEditDialog(record, index) },
             onSnapshot = { openSnapshotInEditor(it) },
+            onOpenDetail = { record -> openRecordDetail(record) },
             onDelete = { index, record -> deleteRecord(index, record) },
             onCopyLink = { copyLinkToClipboard(buildLink(it)) },
             onLinkTo = { record -> setPendingLink(record) },
@@ -114,6 +120,7 @@ internal class RetrospectPanel(
         add(createNavigationBar(), BorderLayout.NORTH)
         contentStack.add(createMainView(), RETROSPECTS_CARD)
         contentStack.add(sharedNotes.component, SHARED_NOTES_CARD)
+        contentStack.add(recordDetailPanel.component, RECORD_DETAIL_CARD)
         add(contentStack, BorderLayout.CENTER)
         switchCard(RETROSPECTS_CARD)
     }
@@ -190,6 +197,24 @@ internal class RetrospectPanel(
 
     private fun loadSharedNotes() {
         sharedNotes.setContent(storage.getSharedNotes())
+    }
+
+    private fun openRecordDetail(record: RetrospectRecord) {
+        recordDetailPanel.displayRecord(record)
+        switchCard(RECORD_DETAIL_CARD)
+    }
+
+    private fun handleDetailSave(recordId: String, updatedComment: String) {
+        val records = storage.getRecords()
+        val index = records.indexOfFirst { it.id == recordId }
+        if (index == -1) return
+        val existing = records[index]
+        if (existing.comment == updatedComment) return
+        storage.replaceRecord(index, existing.copy(comment = updatedComment))
+    }
+
+    private fun handleDetailBack() {
+        switchCard(RETROSPECTS_CARD)
     }
 
     private fun setupSelectionTracking(parentDisposable: Disposable) {
@@ -276,7 +301,7 @@ internal class RetrospectPanel(
     }
 
     private fun refreshToolbarActions() {
-        val timelineActive = currentCard != SHARED_NOTES_CARD
+        val timelineActive = currentCard == RETROSPECTS_CARD
         selectionToggleAction.setControlsEnabled(timelineActive)
         selectionToggleAction.updateState(totalRecordCount, selectedRecordIds.size)
         exportSelectedAction.setForceDisabled(!timelineActive)
@@ -496,6 +521,7 @@ private inner class SharedNotesToggleAction :
     companion object {
         private const val RETROSPECTS_CARD = "retrospects"
         private const val SHARED_NOTES_CARD = "shared_notes"
+        private const val RECORD_DETAIL_CARD = "record_detail"
         private val SNAPSHOT_FILE_KEY = Key.create<String>("YEOLI_RETROSPECT_SNAPSHOT_ID")
     }
 
@@ -611,6 +637,139 @@ private class RetrospectComposer(
         statusLabel.text = "Please enter a log entry."
     }
 
+}
+
+private class RecordDetailPanel(
+    private val palette: UiPalette,
+    private val onRequestSave: (String, String) -> Unit,
+    private val onRequestBack: () -> Unit
+) {
+    private val bodyArea = JBTextArea(12, 40).apply {
+        lineWrap = true
+        wrapStyleWord = true
+        border = JBUI.Borders.empty(8, 12, 8, 12)
+        background = palette.editorBg
+        foreground = palette.editorFg
+        caretColor = palette.editorFg
+        font = font.deriveFont(14f)
+    }
+    private val statusLabel = JBLabel("Autosave ready").apply {
+        foreground = JBColor.gray
+    }
+    private val titleLabel = JBLabel("").apply {
+        foreground = palette.editorFg
+        border = JBUI.Borders.emptyLeft(4)
+    }
+    private val backButton = JButton("Back").apply {
+        icon = AllIcons.Actions.Back
+        addActionListener {
+            triggerManualSave()
+            onRequestBack()
+        }
+    }
+    private val autoSaveTimer = Timer(AUTO_SAVE_DELAY_MS) {
+        performAutoSave()
+    }.apply {
+        isRepeats = false
+    }
+    private var hasUnsavedChanges = false
+    private var suppressEvent = false
+    private var currentRecordId: String? = null
+
+    val component: JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+        background = palette.editorBg
+        foreground = palette.editorFg
+        add(createHeader(), BorderLayout.NORTH)
+        add(JBScrollPane(bodyArea).apply {
+            border = JBUI.Borders.empty()
+            background = palette.editorBg
+            viewport.background = palette.editorBg
+        }, BorderLayout.CENTER)
+        add(createFooter(), BorderLayout.SOUTH)
+    }
+
+    init {
+        bodyArea.document.addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: javax.swing.event.DocumentEvent) {
+                if (suppressEvent) return
+                hasUnsavedChanges = true
+                statusLabel.text = "Auto-saving..."
+                scheduleAutoSave()
+            }
+        })
+        registerSaveShortcut(bodyArea) {
+            triggerManualSave()
+        }
+    }
+
+    fun displayRecord(record: RetrospectRecord) {
+        currentRecordId = record.id
+        titleLabel.text = buildTitle(record)
+        suppressEvent = true
+        bodyArea.text = record.comment
+        bodyArea.caretPosition = bodyArea.text.length
+        suppressEvent = false
+        hasUnsavedChanges = false
+        cancelAutoSave()
+        statusLabel.text = "Autosave ready"
+        bodyArea.requestFocusInWindow()
+    }
+
+    private fun createHeader(): JComponent =
+        JBPanel<JBPanel<*>>(BorderLayout()).apply {
+            background = palette.editorBg
+            border = JBUI.Borders.empty(8, 12, 4, 12)
+            val leftGroup = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
+                background = palette.editorBg
+                add(backButton)
+                add(titleLabel)
+            }
+            add(leftGroup, BorderLayout.WEST)
+        }
+
+    private fun createFooter(): JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+        background = palette.editorBg
+        border = JBUI.Borders.empty(8, 12, 12, 12)
+        add(statusLabel, BorderLayout.WEST)
+    }
+
+    private fun buildTitle(record: RetrospectRecord): String {
+        val fileSegment = record.filePath.substringAfterLast('/').ifBlank { "General Log" }
+        val formattedTime = runCatching { LocalDateTime.parse(record.timestamp) }
+            .getOrNull()
+            ?.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+            ?: record.timestamp
+        return "$fileSegment · $formattedTime"
+    }
+
+    private fun scheduleAutoSave() {
+        if (!hasUnsavedChanges) return
+        autoSaveTimer.restart()
+    }
+
+    private fun cancelAutoSave() {
+        if (autoSaveTimer.isRunning) {
+            autoSaveTimer.stop()
+        }
+    }
+
+    private fun performAutoSave() {
+        if (!hasUnsavedChanges) return
+        val recordId = currentRecordId ?: return
+        hasUnsavedChanges = false
+        onRequestSave(recordId, bodyArea.text)
+        statusLabel.text = "Saved"
+    }
+
+    private fun triggerManualSave() {
+        if (!hasUnsavedChanges) return
+        cancelAutoSave()
+        performAutoSave()
+    }
+
+    companion object {
+        private const val AUTO_SAVE_DELAY_MS = 1500
+    }
 }
 
 private class SharedNotesPanel(

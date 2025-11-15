@@ -43,6 +43,7 @@ class RetrospectTimelineView(
     data class Interactions(
         val onEdit: (RetrospectRecord, Int) -> Unit,
         val onSnapshot: (RetrospectRecord) -> Unit,
+        val onOpenDetail: (RetrospectRecord) -> Unit,
         val onDelete: (Int, RetrospectRecord) -> Unit,
         val onCopyLink: (RetrospectRecord) -> Unit,
         val onLinkTo: (RetrospectRecord) -> Unit,
@@ -243,7 +244,7 @@ class RetrospectTimelineView(
             }
 
             val snippet = JBTextArea(
-                truncate(record.comment.replace("\n", " ").ifBlank { "(No comment provided)" })
+                truncate(extractTitleLine(record.comment))
             ).apply {
                 lineWrap = true
                 wrapStyleWord = true
@@ -282,6 +283,7 @@ class RetrospectTimelineView(
                         selectRow(recordIndex)
                         if (e.clickCount == 2) {
                             interactions.onSnapshot(record)
+                            interactions.onOpenDetail(record)
                             markActivated(record.id)
                         }
                     } else if (SwingUtilities.isRightMouseButton(e)) {
@@ -362,6 +364,12 @@ class RetrospectTimelineView(
                 }
             })
         }
+    }
+
+    private fun extractTitleLine(comment: String): String {
+        val firstLine = comment.lineSequence().firstOrNull() ?: ""
+        val normalized = firstLine.trim()
+        return normalized.ifEmpty { "(No comment provided)" }
     }
 
     private fun truncate(value: String): String =
