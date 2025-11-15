@@ -2,6 +2,7 @@ package com.github.yeoli.intellijplaformplugintemplatetest.toolWindow
 
 import com.github.yeoli.intellijplaformplugintemplatetest.services.RetrospectRecord
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
@@ -10,10 +11,12 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.AWTEvent
 import java.awt.BorderLayout
+import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.Insets
+import java.awt.Rectangle
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.Color
@@ -26,9 +29,10 @@ import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
+import javax.swing.Scrollable
 import javax.swing.SwingUtilities
 
-private const val MAX_SNIPPET_LENGTH = 160
+private const val MAX_SNIPPET_LENGTH = 400
 private val ACTIVATED_ROW_COLOR = JBColor(Color(0x2e, 0x43, 0x6e), Color(0x2e, 0x43, 0x6e))
 private val SELECTED_ROW_COLOR = JBColor(Color(0x43, 0x45, 0x4a), Color(0x43, 0x45, 0x4a))
 private val TITLE_MUTED_COLOR = JBColor(Color(0x88, 0x88, 0x88), Color(0xc0, 0xc0, 0xc0))
@@ -50,10 +54,24 @@ class RetrospectTimelineView(
         val onSelectionChanged: (Set<String>) -> Unit
     )
 
-    private val listPanel = JBPanel<JBPanel<*>>(GridBagLayout()).apply {
-        border = JBUI.Borders.empty(8)
-        isOpaque = true
-        background = JBColor.PanelBackground
+    private val listPanel = object : JBPanel<JBPanel<*>>(GridBagLayout()), Scrollable {
+        init {
+            border = JBUI.Borders.empty(8)
+            isOpaque = true
+            background = JBColor.PanelBackground
+        }
+
+        override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+
+        override fun getScrollableUnitIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int =
+            24
+
+        override fun getScrollableBlockIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int =
+            visibleRect.height
+
+        override fun getScrollableTracksViewportWidth(): Boolean = true
+
+        override fun getScrollableTracksViewportHeight(): Boolean = false
     }
     private val scrollPane = JScrollPane(listPanel).apply {
         border = JBUI.Borders.empty()
@@ -218,7 +236,7 @@ class RetrospectTimelineView(
                 isOpaque = false
             }
 
-            val title = record.filePath.substringAfterLast('/').ifBlank { "General Log" }
+            val fileDisplayName = record.filePath.takeIf { it.isNotBlank() }?.substringAfterLast('/')
             val timePanel = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
                 isOpaque = false
             }
@@ -234,24 +252,18 @@ class RetrospectTimelineView(
             }
             val header = JBPanel<JBPanel<*>>(BorderLayout()).apply {
                 isOpaque = false
-                titleLabel = JBLabel(title).apply {
+                titleLabel = JBLabel(fileDisplayName ?: "").apply {
                     font = JBFont.medium()
                     foreground = TITLE_MUTED_COLOR
                     border = JBUI.Borders.empty(0, 8, 0, 0)
                 }
                 add(timePanel, BorderLayout.WEST)
-                add(titleLabel, BorderLayout.CENTER)
+                if (fileDisplayName != null) {
+                    add(titleLabel, BorderLayout.CENTER)
+                }
             }
 
-            val snippet = JBTextArea(
-                truncate(extractTitleLine(record.comment))
-            ).apply {
-                lineWrap = true
-                wrapStyleWord = true
-                isEditable = false
-                isOpaque = false
-                border = JBUI.Borders.empty(6, 0, 4, 0)
-            }
+            val snippet = createSnippetComponent(record.comment)
 
             val meta = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 12, 0)).apply {
                 isOpaque = false
@@ -364,6 +376,23 @@ class RetrospectTimelineView(
                 }
             })
         }
+
+        private fun createSnippetComponent(comment: String): JBTextArea =
+            object : JBTextArea(truncate(extractTitleLine(comment))) {
+                init {
+                    lineWrap = true
+                    wrapStyleWord = true
+                    isEditable = false
+                    isOpaque = false
+                    border = JBUI.Borders.empty(6, 0, 4, 0)
+                    foreground = palette.editorFg
+                }
+
+                override fun getMinimumSize(): Dimension {
+                    val size = super.getPreferredSize()
+                    return Dimension(0, size.height)
+                }
+            }
     }
 
     private fun extractTitleLine(comment: String): String {
@@ -373,7 +402,7 @@ class RetrospectTimelineView(
     }
 
     private fun truncate(value: String): String =
-        if (value.length <= MAX_SNIPPET_LENGTH) value else value.take(MAX_SNIPPET_LENGTH - 1).trimEnd() + "…"
+        StringUtil.shortenTextWithEllipsis(value, MAX_SNIPPET_LENGTH, 0)
 
     private fun toggleSelection(recordId: String, selected: Boolean) {
         val changed = if (selected) {
