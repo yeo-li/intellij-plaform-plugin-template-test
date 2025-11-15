@@ -906,7 +906,7 @@ private class SelectionStatusPanel(
     }
 
     fun showIdleState() {
-        infoLabel.text = "Select code to attach it to your memo."
+        infoLabel.text = "No code selected."
         infoLabel.foreground = JBColor.gray
     }
 }
