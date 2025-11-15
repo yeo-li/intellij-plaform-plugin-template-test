@@ -15,13 +15,18 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.VisualPosition
+import com.intellij.openapi.editor.event.SelectionEvent
+import com.intellij.openapi.editor.event.SelectionListener
 import com.intellij.openapi.editor.markup.HighlighterLayer
 import com.intellij.openapi.editor.markup.HighlighterTargetArea
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorManagerEvent
+import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
@@ -70,6 +75,7 @@ internal class RetrospectPanel(
     private val composer = RetrospectComposer(palette, ::handleSaveRequest)
     private val sharedNotes = SharedNotesPanel(palette, ::handleSharedNotesSave)
     private val linkContextPanel = LinkContextPanel(palette, ::clearPendingLink)
+    private val selectionStatusPanel = SelectionStatusPanel(palette)
     private val selectedRecordIds = linkedSetOf<String>()
     private val timeline = RetrospectTimelineView(
         palette,
@@ -115,6 +121,7 @@ internal class RetrospectPanel(
     init {
         refreshRecords()
         loadSharedNotes()
+        setupSelectionTracking(parentDisposable)
         project.messageBus.connect(parentDisposable).subscribe(
             RetrospectStorageService.TOPIC,
             RetrospectStorageService.RetrospectListener {
@@ -132,6 +139,11 @@ internal class RetrospectPanel(
     }
 
     private fun createMainView(): JComponent {
+        val timelineStack = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+            background = palette.editorBg
+            add(timeline.component, BorderLayout.CENTER)
+            add(selectionStatusPanel.component, BorderLayout.SOUTH)
+        }
         val lowerPanel = JBPanel<JBPanel<*>>(BorderLayout()).apply {
             background = palette.editorBg
             add(linkContextPanel.component, BorderLayout.NORTH)
@@ -140,7 +152,7 @@ internal class RetrospectPanel(
         val splitter = JBSplitter(true, 0.8f).apply {
             dividerWidth = 5
             isOpaque = false
-            firstComponent = timeline.component
+            firstComponent = timelineStack
             secondComponent = lowerPanel
             setHonorComponentsMinimumSize(true)
         }
@@ -178,6 +190,39 @@ internal class RetrospectPanel(
 
     private fun loadSharedNotes() {
         sharedNotes.setContent(storage.getSharedNotes())
+    }
+
+    private fun setupSelectionTracking(parentDisposable: Disposable) {
+        EditorFactory.getInstance().eventMulticaster.addSelectionListener(object : SelectionListener {
+            override fun selectionChanged(e: SelectionEvent) {
+                if (e.editor.project != project) return
+                updateSelectionBanner()
+            }
+        }, parentDisposable)
+
+        project.messageBus.connect(parentDisposable).subscribe(
+            FileEditorManagerListener.FILE_EDITOR_MANAGER,
+            object : FileEditorManagerListener {
+                override fun selectionChanged(event: FileEditorManagerEvent) {
+                    updateSelectionBanner()
+                }
+            }
+        )
+
+        updateSelectionBanner()
+    }
+
+    private fun updateSelectionBanner() {
+        val editor = FileEditorManager.getInstance(project).selectedTextEditor
+        val selectionModel = editor?.selectionModel
+        val hasMeaningfulSelection = selectionModel?.hasSelection() == true &&
+            selectionModel.selectionStart != selectionModel.selectionEnd
+        if (hasMeaningfulSelection) {
+            val fileName = editor?.virtualFile?.name?.takeIf { it.isNotBlank() } ?: "current file"
+            selectionStatusPanel.showSelectionActive(fileName)
+        } else {
+            selectionStatusPanel.showIdleState()
+        }
     }
 
     private fun handleSaveRequest(rawBody: String) {
@@ -669,6 +714,41 @@ private class SharedNotesPanel(
 
     companion object {
         private const val AUTO_SAVE_DELAY_MS = 2000
+    }
+}
+
+private class SelectionStatusPanel(
+    private val palette: UiPalette
+) {
+    private val infoLabel = JBLabel().apply {
+        foreground = JBColor.gray
+        font = font.deriveFont(font.size2D - 1f)
+        horizontalAlignment = JBLabel.LEFT
+        verticalAlignment = JBLabel.CENTER
+    }
+
+    val component: JComponent = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+        background = palette.editorBg
+        foreground = palette.editorFg
+        border = JBUI.Borders.empty(4, 12, 4, 12)
+        add(infoLabel, BorderLayout.CENTER)
+        val fixedHeight = 30
+        preferredSize = JBUI.size(0, fixedHeight)
+        minimumSize = JBUI.size(0, fixedHeight)
+    }
+
+    init {
+        showIdleState()
+    }
+
+    fun showSelectionActive(fileName: String) {
+        infoLabel.text = "Selected $fileName"
+        infoLabel.foreground = JBColor.gray
+    }
+
+    fun showIdleState() {
+        infoLabel.text = "Select code to attach it to your memo."
+        infoLabel.foreground = JBColor.gray
     }
 }
 
